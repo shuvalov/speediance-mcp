@@ -6,6 +6,17 @@
   // Required because agents/mcp/server imports AsyncLocalStorage from node:async_hooks.
   // Application source files in src/ use only Web Standard APIs (fetch & Web Crypto).
   "compatibility_flags": ["nodejs_compat"],
+  "kv_namespaces": [
+    {
+      // Placeholder 32-hex ID for the "Deploy to Cloudflare" wizard.
+      // The wizard auto-provisions a new SPEEDIANCE_KV namespace and replaces this ID
+      // in your cloned repository's wrangler.jsonc (preventing error 10014 on re-deploys).
+      // If importing this repo directly without the wizard, replace this ID with your own
+      // KV namespace ID or remove this block and bind SPEEDIANCE_KV in Settings -> Bindings.
+      "binding": "SPEEDIANCE_KV",
+      "id": "00000000000000000000000000000000"
+    }
+  ],
   "vars": {
     // 40400 corresponds to Speediance app v4.4.0 (required for Vita exercises and to avoid error code 98).
     "SPEEDIANCE_VERSION_CODE": "40400",
@@ -18,16 +29,4 @@
     // Timezone sent in the Timezone header (must be GMT±hh:mm or an IANA zone name).
     "SPEEDIANCE_TIMEZONE": "GMT+00:00"
   }
-  // Create the Workers KV namespace "SPEEDIANCE_KV" once in the Cloudflare Dashboard
-  // (Storage & Databases -> Workers KV), then bind it under:
-  //   Workers & Pages -> speediance-mcp -> Settings -> Bindings -> Add -> KV Namespace
-  // Keeping kv_namespaces commented out here avoids Workers Builds KV auto-provisioning
-  // error 10014 on subsequent Git-triggered re-deployments.
-  //
-  // "kv_namespaces": [
-  //   {
-  //     "binding": "SPEEDIANCE_KV",
-  //     "id": "<REPLACE_WITH_YOUR_KV_NAMESPACE_ID>"
-  //   }
-  // ]
 }

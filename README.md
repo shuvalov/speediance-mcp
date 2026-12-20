@@ -1,5 +1,7 @@
 # Speediance Gym Monster 2 MCP Server
 
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/shuvalov/speediance-mcp)
+
 Personal [Model Context Protocol (MCP)](https://modelcontextprotocol.io) server for **Speediance Gym Monster 2** (and Gym Monster 1), running natively on the **Cloudflare Workers Free Tier** with stateless Streamable HTTP (`createMcpHandler` from `agents/mcp/server`, MCP SDK v2) and Workers KV caching.
 
 ---
@@ -15,29 +17,36 @@ Personal [Model Context Protocol (MCP)](https://modelcontextprotocol.io) server 
 
 ---
 
-## Cloudflare Dashboard UI Deployment Guide (Zero CLI)
+## Option 1: One-Click Deploy to Cloudflare Wizard (Recommended)
+
+Click the button above (or open https://deploy.workers.cloudflare.com/?url=https://github.com/shuvalov/speediance-mcp) to deploy everything from a single Cloudflare setup page with zero CLI usage:
+
+1. **Clone into your GitHub account:** The wizard creates a fresh repository in your GitHub account — you can set it to **Private** right in the wizard. *(If deploying under `shuvalov`, where `speediance-mcp` already exists as the template repo, choose a distinct target repo name such as `speediance-mcp-live`.)*
+2. **Auto-provision `SPEEDIANCE_KV`:** Cloudflare automatically creates a new Workers KV namespace, binds it as `SPEEDIANCE_KV`, and replaces the placeholder `00000000000000000000000000000000` ID in the cloned repository's `wrangler.jsonc` so subsequent Git-triggered re-deploys never hit error `10014`.
+3. **Enter encrypted Secrets:** Prompted directly from `.dev.vars.example` with inline descriptions from `package.json`:
+   - `SPEEDIANCE_EMAIL` — your Speediance account email
+   - `SPEEDIANCE_PASSWORD` — your standalone Speediance password *(Google/Apple SSO users: set a password first in the Speediance mobile app under **Profile → Settings**)*
+   - `MCP_AUTH_TOKEN` — Bearer secret protecting `/mcp` *(generate with `openssl rand -hex 32`)*
+4. **Customize Variables (optional):** Adjust `SPEEDIANCE_REGION` (`Global` or `EU`), `SPEEDIANCE_TIMEZONE` (e.g. `Europe/Berlin` or `GMT+01:00`), `SPEEDIANCE_ACCOUNT_UNIT` (`kg` or `lbs`), and `SPEEDIANCE_VERSION_CODE` (`40400`).
+5. **Deploy & Verify:** Cloudflare builds and deploys the Worker via Workers Builds. Then jump to [Verify & Connect an MCP Client](#verify--connect-an-mcp-client) below.
+
+---
+
+## Option 2: Direct Manual Import in Cloudflare Dashboard
+
+If you prefer importing this repository directly without the wizard cloning a new repo:
 
 ### 1. Create the Workers KV Namespace
 1. Open the [Cloudflare Dashboard](https://dash.cloudflare.com).
 2. Go to **Storage & Databases → Workers KV**.
-3. Click **Create a namespace**, name it `SPEEDIANCE_KV`, and save.
+3. Click **Create a namespace**, name it `SPEEDIANCE_KV`, and copy its Namespace ID.
 
-### 2. Import This Private GitHub Repository
-1. Go to **Workers & Pages → Create application → Import a repository**.
-2. Select your private GitHub repository `speediance-mcp`.
-3. Keep the default build/deploy configuration (`npm run build` / `wrangler deploy`). Cloudflare will read `wrangler.jsonc` automatically.
+### 2. Import This GitHub Repository & Bind `SPEEDIANCE_KV`
+1. Go to **Workers & Pages → Create application → Import a repository** and select `speediance-mcp`.
+2. In your copy of `wrangler.jsonc`, either replace `"00000000000000000000000000000000"` with your created KV Namespace ID, **or** remove the `kv_namespaces` block and bind `SPEEDIANCE_KV` manually under **Workers & Pages → `speediance-mcp` → Settings → Bindings → Add → KV Namespace**. *(Leaving the placeholder `00000000000000000000000000000000` ID unchanged on direct manual import will fail deployment.)*
+3. Keep the default build/deploy configuration (`npm run build` / `wrangler deploy`).
 
-### 3. Bind `SPEEDIANCE_KV`
-1. After the first deploy, open **Workers & Pages → `speediance-mcp` → Settings → Bindings**.
-2. Click **Add → KV Namespace**:
-   - **Variable name:** `SPEEDIANCE_KV`
-   - **KV namespace:** select `SPEEDIANCE_KV`
-3. Save and redeploy.
-
-> **Why is `kv_namespaces` commented out in `wrangler.jsonc`?**
-> Binding `SPEEDIANCE_KV` once in the Dashboard avoids Workers Builds KV auto-provisioning error `10014` on subsequent Git-triggered re-deployments.
-
-### 4. Add Encrypted Secrets
+### 3. Add Encrypted Secrets
 Go to **Workers & Pages → `speediance-mcp` → Settings → Variables and Secrets** and add these **Secrets** (encrypted):
 
 | Secret | Value |
@@ -46,7 +55,9 @@ Go to **Workers & Pages → `speediance-mcp` → Settings → Variables and Secr
 | `SPEEDIANCE_PASSWORD` | Your standalone Speediance password *(Google/Apple SSO users: set a password first in the Speediance mobile app under **Profile → Settings**)* |
 | `MCP_AUTH_TOKEN` | Random secret protecting `/mcp` — generate with `openssl rand -hex 32` |
 
-### 5. Verify & Connect an MCP Client
+---
+
+## Verify & Connect an MCP Client
 1. Verify health (no auth required):
    ```bash
    curl https://<your-worker>.workers.dev/health

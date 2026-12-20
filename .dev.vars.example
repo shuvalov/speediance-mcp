@@ -1,17 +1,13 @@
 # Copy to .dev.vars for local development with `npm run dev`.
 # NEVER commit .dev.vars — it is excluded in .gitignore.
-# In production, set these as encrypted Secrets in Cloudflare Dashboard:
-#   Workers & Pages -> speediance-mcp -> Settings -> Variables and Secrets
+# The "Deploy to Cloudflare" wizard reads this file to prompt for encrypted Secrets.
 
 # Speediance account email address
-SPEEDIANCE_EMAIL=you@example.com
+SPEEDIANCE_EMAIL=
 
 # Speediance standalone account password.
-# NOTE: If you normally sign in with Google or Apple SSO, set a standalone
-# password first in the Speediance mobile app (Profile -> Settings).
-SPEEDIANCE_PASSWORD=your-speediance-password
+# Google/Apple SSO users: set a password first in the Speediance mobile app (Profile -> Settings).
+SPEEDIANCE_PASSWORD=
 
-# Bearer token protecting the /mcp endpoint.
-# Generate a strong secret with:
-#   openssl rand -hex 32
-MCP_AUTH_TOKEN=replace-with-output-of-openssl-rand-hex-32
+# Bearer token protecting the /mcp endpoint. Generate one with: openssl rand -hex 32
+MCP_AUTH_TOKEN=
