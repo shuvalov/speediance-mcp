@@ -1,6 +1,6 @@
 {
   "name": "speediance-mcp",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Personal Speediance Gym Monster 2 MCP Server on Cloudflare Workers",
   "private": true,
   "type": "module",
@@ -14,6 +14,9 @@
       "SPEEDIANCE_KV": {
         "description": "Workers KV namespace auto-provisioned by the wizard to cache Speediance auth tokens (23h), the exercise catalog (24h), and normalized session details (7d)."
       },
+      "OAUTH_KV": {
+        "description": "Workers KV namespace auto-provisioned by the wizard to store OAuth 2.1 clients, grants and hashed tokens (needed by Gemini and other OAuth-only MCP clients)."
+      },
       "SPEEDIANCE_EMAIL": {
         "description": "Your Speediance account email address."
       },
@@ -21,7 +24,7 @@
         "description": "Your standalone Speediance password. Google/Apple SSO users must first set a password in the Speediance mobile app (**Profile → Settings**)."
       },
       "MCP_AUTH_TOKEN": {
-        "description": "Bearer secret protecting `/mcp`. Generate a strong token with `openssl rand -hex 32`."
+        "description": "Owner password you type on the OAuth consent page (Gemini, Claude, etc.), also accepted as a static `Authorization: Bearer` token. Generate with `openssl rand -hex 32`."
       },
       "SPEEDIANCE_VERSION_CODE": {
         "description": "App version code sent in `Versioncode` header (`40400` = v4.4.0, required for Vita exercises). Bump if Speediance returns error code `98`."
@@ -48,6 +51,7 @@
     "deploy": "wrangler deploy"
   },
   "dependencies": {
+    "@cloudflare/workers-oauth-provider": "^1.5.0",
     "@modelcontextprotocol/server": "2.4.0",
     "agents": "0.37.1",
     "zod": "^4.6.7"

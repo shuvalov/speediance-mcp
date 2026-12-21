@@ -9,5 +9,6 @@ SPEEDIANCE_EMAIL=
 # Google/Apple SSO users: set a password first in the Speediance mobile app (Profile -> Settings).
 SPEEDIANCE_PASSWORD=
 
-# Bearer token protecting the /mcp endpoint. Generate one with: openssl rand -hex 32
+# Owner secret: typed on the OAuth consent page (Gemini/Claude/etc.) and also accepted
+# as a static "Authorization: Bearer" token. Generate one with: openssl rand -hex 32
 MCP_AUTH_TOKEN=

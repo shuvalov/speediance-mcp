@@ -10,10 +10,10 @@ Personal [Model Context Protocol (MCP)](https://modelcontextprotocol.io) server 
 
 - **Runtime:** Strict TypeScript (`strict: true`, `noUncheckedIndexedAccess: true`), native ESM, zero Node-only code in `src/` (uses Web Standard `fetch` and `crypto.subtle`).
 - **Transport:** Stateless Streamable HTTP via `createMcpHandler(createServer, { route: "/mcp", legacy: "stateless" })`. No Durable Objects or deprecated `McpAgent` class.
-- **Auth:** `/mcp` is gated by constant-time Bearer token verification (fixed-length SHA-256 digests compared via `crypto.subtle.timingSafeEqual`). Unauthenticated `GET /health` returns `{ "status": "ok", "version": "1.0.0" }`.
+- **Auth:** `/mcp` is protected by standard **MCP OAuth 2.1** (required by Gemini; also works with Claude, ChatGPT, VS Code, Cursor) via [`@cloudflare/workers-oauth-provider`](https://github.com/cloudflare/workers-oauth-provider) running in the same Worker: RFC 9728 protected resource metadata, `401` + `WWW-Authenticate: Bearer resource_metadata=…`, RFC 8414 authorization server metadata, Dynamic Client Registration (`/oauth/register`), Client ID Metadata Documents, PKCE (`S256`) authorization code flow (`/authorize`), and token/refresh/revocation (`/oauth/token`). Issuer and resource URLs are derived from the request origin, so no post-deploy configuration is needed (works on `*.workers.dev` and custom domains). A static `Authorization: Bearer <MCP_AUTH_TOKEN>` header is still accepted for non-OAuth clients (constant-time SHA-256 comparison). Unauthenticated `GET /health` returns `{ "status": "ok", "version": "1.1.0" }`.
 - **CPU Budget (≤ 10 ms/request):** Single-pass telemetry aggregation in `src/normalizers.ts`; raw multi-kilobyte per-rep arrays are never returned to the MCP client.
 - **Subrequest Budget (≤ 50/invocation):** No N+1 session fan-out in `list_sessions`, KV caching for auth tokens (23h TTL), exercise catalog (24h TTL), and normalized session details (7d TTL), and explicit caps on catalog enrichment (`<= 38` subrequests) and uncached exercise resolution (`<= 15` exercises).
-- **Compatibility Flag:** `nodejs_compat` is enabled in `wrangler.jsonc` solely because `agents/mcp/server` internally imports `AsyncLocalStorage` from `node:async_hooks`.
+- **Compatibility Flags:** `nodejs_compat` (because `agents/mcp/server` internally imports `AsyncLocalStorage` from `node:async_hooks`) and `global_fetch_strictly_public` (required by the OAuth provider to safely fetch Client ID Metadata Documents — blocks SSRF to private addresses).
 
 ---
 
@@ -22,11 +22,11 @@ Personal [Model Context Protocol (MCP)](https://modelcontextprotocol.io) server 
 Click the button above (or open https://deploy.workers.cloudflare.com/?url=https://github.com/shuvalov/speediance-mcp) to deploy everything from a single Cloudflare setup page with zero CLI usage:
 
 1. **Clone into your GitHub account:** The wizard creates a fresh repository in your GitHub account — you can set it to **Private** right in the wizard. *(If deploying under `shuvalov`, where `speediance-mcp` already exists as the template repo, choose a distinct target repo name such as `speediance-mcp-live`.)*
-2. **Auto-provision `SPEEDIANCE_KV`:** Cloudflare automatically creates a new Workers KV namespace, binds it as `SPEEDIANCE_KV`, and replaces the placeholder `00000000000000000000000000000000` ID in the cloned repository's `wrangler.jsonc` so subsequent Git-triggered re-deploys never hit error `10014`.
+2. **Auto-provision `SPEEDIANCE_KV` and `OAUTH_KV`:** Cloudflare automatically creates two Workers KV namespaces (Speediance cache + OAuth clients/grants/tokens), binds them, and replaces the placeholder IDs (`000…0` / `111…1`) in the cloned repository's `wrangler.jsonc` so subsequent Git-triggered re-deploys never hit error `10014`.
 3. **Enter encrypted Secrets:** Prompted directly from `.dev.vars.example` with inline descriptions from `package.json`:
    - `SPEEDIANCE_EMAIL` — your Speediance account email
    - `SPEEDIANCE_PASSWORD` — your standalone Speediance password *(Google/Apple SSO users: set a password first in the Speediance mobile app under **Profile → Settings**)*
-   - `MCP_AUTH_TOKEN` — Bearer secret protecting `/mcp` *(generate with `openssl rand -hex 32`)*
+   - `MCP_AUTH_TOKEN` — owner password you type on the OAuth consent page (also accepted as a static Bearer token) *(generate with `openssl rand -hex 32`)*
 4. **Customize Variables (optional):** Adjust `SPEEDIANCE_REGION` (`Global` or `EU`), `SPEEDIANCE_TIMEZONE` (e.g. `Europe/Berlin` or `GMT+01:00`), `SPEEDIANCE_ACCOUNT_UNIT` (`kg` or `lbs`), and `SPEEDIANCE_VERSION_CODE` (`40400`).
 5. **Deploy & Verify:** Cloudflare builds and deploys the Worker via Workers Builds. Then jump to [Verify & Connect an MCP Client](#verify--connect-an-mcp-client) below.
 
@@ -36,14 +36,14 @@ Click the button above (or open https://deploy.workers.cloudflare.com/?url=https
 
 If you prefer importing this repository directly without the wizard cloning a new repo:
 
-### 1. Create the Workers KV Namespace
+### 1. Create the Workers KV Namespaces
 1. Open the [Cloudflare Dashboard](https://dash.cloudflare.com).
 2. Go to **Storage & Databases → Workers KV**.
-3. Click **Create a namespace**, name it `SPEEDIANCE_KV`, and copy its Namespace ID.
+3. Click **Create a namespace** twice: `SPEEDIANCE_KV` and `OAUTH_KV`. Copy both Namespace IDs.
 
-### 2. Import This GitHub Repository & Bind `SPEEDIANCE_KV`
+### 2. Import This GitHub Repository & Bind the KV Namespaces
 1. Go to **Workers & Pages → Create application → Import a repository** and select `speediance-mcp`.
-2. In your copy of `wrangler.jsonc`, either replace `"00000000000000000000000000000000"` with your created KV Namespace ID, **or** remove the `kv_namespaces` block and bind `SPEEDIANCE_KV` manually under **Workers & Pages → `speediance-mcp` → Settings → Bindings → Add → KV Namespace**. *(Leaving the placeholder `00000000000000000000000000000000` ID unchanged on direct manual import will fail deployment.)*
+2. In your copy of `wrangler.jsonc`, replace `"00000000000000000000000000000000"` (`SPEEDIANCE_KV`) and `"11111111111111111111111111111111"` (`OAUTH_KV`) with your Namespace IDs, **or** remove the `kv_namespaces` block and bind both manually under **Workers & Pages → `speediance-mcp` → Settings → Bindings → Add → KV Namespace**. *(Leaving the placeholder IDs unchanged on direct manual import will fail deployment.)*
 3. Keep the default build/deploy configuration (`npm run build` / `wrangler deploy`).
 
 ### 3. Add Encrypted Secrets
@@ -53,7 +53,7 @@ Go to **Workers & Pages → `speediance-mcp` → Settings → Variables and Secr
 | --- | --- |
 | `SPEEDIANCE_EMAIL` | Your Speediance account email |
 | `SPEEDIANCE_PASSWORD` | Your standalone Speediance password *(Google/Apple SSO users: set a password first in the Speediance mobile app under **Profile → Settings**)* |
-| `MCP_AUTH_TOKEN` | Random secret protecting `/mcp` — generate with `openssl rand -hex 32` |
+| `MCP_AUTH_TOKEN` | Owner password for the OAuth consent page (also a static Bearer token) — generate with `openssl rand -hex 32` |
 
 ---
 
@@ -61,15 +61,18 @@ Go to **Workers & Pages → `speediance-mcp` → Settings → Variables and Secr
 1. Verify health (no auth required):
    ```bash
    curl https://<your-worker>.workers.dev/health
-   # {"status":"ok","version":"1.0.0"}
+   # {"status":"ok","version":"1.1.0"}
    ```
-2. Verify auth protection (must return `401`):
+2. Verify OAuth discovery (must return `401` with a `WWW-Authenticate: Bearer resource_metadata="…"` header, and JSON metadata):
    ```bash
    curl -i -X POST https://<your-worker>.workers.dev/mcp
+   curl https://<your-worker>.workers.dev/.well-known/oauth-authorization-server
    ```
-3. Configure your MCP client to connect to:
-   - **URL:** `https://<your-worker>.workers.dev/mcp`
-   - **Header:** `Authorization: Bearer <MCP_AUTH_TOKEN>`
+3. **Gemini / Claude / ChatGPT / VS Code / Cursor (OAuth):** add a remote MCP server with just the URL `https://<your-worker>.workers.dev/mcp` (no header). The client discovers the OAuth endpoints, registers itself, and opens a browser tab on `/authorize`. Enter your `MCP_AUTH_TOKEN` as the owner password and click **Allow**. Access tokens last 1 hour and refresh automatically for 30 days.
+4. **Clients without OAuth support:** send `Authorization: Bearer <MCP_AUTH_TOKEN>` to the same URL.
+
+> [!NOTE]
+> The consent page is single-user: only someone who knows `MCP_AUTH_TOKEN` can authorize a client. Rotating that secret blocks new authorizations and static-Bearer access; to revoke already-issued OAuth grants as well, clear the `OAUTH_KV` namespace in the dashboard.
 
 ---
 

@@ -1,3 +1,4 @@
+import type { OAuthHelpers } from "@cloudflare/workers-oauth-provider";
 import {
   normalizeSessionDetails,
   type NormalizedSessionDetail,
@@ -17,6 +18,10 @@ export interface Env {
   SPEEDIANCE_ACCOUNT_UNIT?: string;
   SPEEDIANCE_TIMEZONE?: string;
   SPEEDIANCE_KV?: KVNamespace;
+  /** OAuth 2.1 grants, clients and tokens (required by @cloudflare/workers-oauth-provider). */
+  OAUTH_KV?: KVNamespace;
+  /** Injected by OAuthProvider into the default handler (used by /authorize). */
+  OAUTH_PROVIDER?: OAuthHelpers;
 }
 
 export interface SpeedianceClientOptions {

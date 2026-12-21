@@ -5,7 +5,10 @@
   "compatibility_date": "2026-12-20",
   // Required because agents/mcp/server imports AsyncLocalStorage from node:async_hooks.
   // Application source files in src/ use only Web Standard APIs (fetch & Web Crypto).
-  "compatibility_flags": ["nodejs_compat"],
+  // global_fetch_strictly_public: required by @cloudflare/workers-oauth-provider when Client ID
+  // Metadata Documents (URL-shaped OAuth client_ids, used by Gemini/Claude/VS Code) are enabled,
+  // so metadata fetches can never reach private/internal addresses (SSRF protection).
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
   "kv_namespaces": [
     {
       // Placeholder 32-hex ID for the "Deploy to Cloudflare" wizard.
@@ -15,6 +18,13 @@
       // KV namespace ID or remove this block and bind SPEEDIANCE_KV in Settings -> Bindings.
       "binding": "SPEEDIANCE_KV",
       "id": "00000000000000000000000000000000"
+    },
+    {
+      // OAuth 2.1 storage (registered clients, grants, hashed tokens) for MCP clients such as
+      // Gemini that require standard OAuth. Auto-provisioned by the Deploy wizard like the one above;
+      // for manual imports, create a second KV namespace and bind it as OAUTH_KV.
+      "binding": "OAUTH_KV",
+      "id": "11111111111111111111111111111111"
     }
   ],
   "vars": {
