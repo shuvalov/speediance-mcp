@@ -9,22 +9,17 @@
   // Metadata Documents (URL-shaped OAuth client_ids, used by Gemini/Claude/VS Code) are enabled,
   // so metadata fetches can never reach private/internal addresses (SSRF protection).
   "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  // IDs are intentionally omitted so Wrangler v4 automatically provisions missing KV namespaces
+  // on first deploy and inherits existing Dashboard/provisioned bindings on subsequent deploys.
+  // Works for both direct GitHub imports (Workers Builds) and the "Deploy to Cloudflare" wizard.
   "kv_namespaces": [
     {
-      // Placeholder 32-hex ID for the "Deploy to Cloudflare" wizard.
-      // The wizard auto-provisions a new SPEEDIANCE_KV namespace and replaces this ID
-      // in your cloned repository's wrangler.jsonc (preventing error 10014 on re-deploys).
-      // If importing this repo directly without the wizard, replace this ID with your own
-      // KV namespace ID or remove this block and bind SPEEDIANCE_KV in Settings -> Bindings.
-      "binding": "SPEEDIANCE_KV",
-      "id": "00000000000000000000000000000000"
+      // Caches Speediance auth tokens (23h), the exercise catalog (24h), and normalized session details (7d).
+      "binding": "SPEEDIANCE_KV"
     },
     {
-      // OAuth 2.1 storage (registered clients, grants, hashed tokens) for MCP clients such as
-      // Gemini that require standard OAuth. Auto-provisioned by the Deploy wizard like the one above;
-      // for manual imports, create a second KV namespace and bind it as OAUTH_KV.
-      "binding": "OAUTH_KV",
-      "id": "11111111111111111111111111111111"
+      // OAuth 2.1 storage (registered clients, grants, hashed tokens) for MCP clients such as Gemini.
+      "binding": "OAUTH_KV"
     }
   ],
   "vars": {

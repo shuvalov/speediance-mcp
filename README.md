@@ -22,7 +22,7 @@ Personal [Model Context Protocol (MCP)](https://modelcontextprotocol.io) server 
 Click the button above (or open https://deploy.workers.cloudflare.com/?url=https://github.com/shuvalov/speediance-mcp) to deploy everything from a single Cloudflare setup page with zero CLI usage:
 
 1. **Clone into your GitHub account:** The wizard creates a fresh repository in your GitHub account — you can set it to **Private** right in the wizard. *(If deploying under `shuvalov`, where `speediance-mcp` already exists as the template repo, choose a distinct target repo name such as `speediance-mcp-live`.)*
-2. **Auto-provision `SPEEDIANCE_KV` and `OAUTH_KV`:** Cloudflare automatically creates two Workers KV namespaces (Speediance cache + OAuth clients/grants/tokens), binds them, and replaces the placeholder IDs (`000…0` / `111…1`) in the cloned repository's `wrangler.jsonc` so subsequent Git-triggered re-deploys never hit error `10014`.
+2. **Auto-provision `SPEEDIANCE_KV` and `OAUTH_KV`:** Both namespaces are declared without hardcoded IDs in `wrangler.jsonc`, so Cloudflare/Wrangler auto-provisions them on first deploy and inherits the existing bindings on subsequent deploys (no placeholder IDs to replace and no duplicate-namespace errors).
 3. **Enter encrypted Secrets:** Prompted directly from `.dev.vars.example` with inline descriptions from `package.json`:
    - `SPEEDIANCE_EMAIL` — your Speediance account email
    - `SPEEDIANCE_PASSWORD` — your standalone Speediance password *(Google/Apple SSO users: set a password first in the Speediance mobile app under **Profile → Settings**)*
@@ -36,15 +36,16 @@ Click the button above (or open https://deploy.workers.cloudflare.com/?url=https
 
 If you prefer importing this repository directly without the wizard cloning a new repo:
 
-### 1. Create the Workers KV Namespaces
+### 1. Import This GitHub Repository
 1. Open the [Cloudflare Dashboard](https://dash.cloudflare.com).
-2. Go to **Storage & Databases → Workers KV**.
-3. Click **Create a namespace** twice: `SPEEDIANCE_KV` and `OAUTH_KV`. Copy both Namespace IDs.
-
-### 2. Import This GitHub Repository & Bind the KV Namespaces
-1. Go to **Workers & Pages → Create application → Import a repository** and select `speediance-mcp`.
-2. In your copy of `wrangler.jsonc`, replace `"00000000000000000000000000000000"` (`SPEEDIANCE_KV`) and `"11111111111111111111111111111111"` (`OAUTH_KV`) with your Namespace IDs, **or** remove the `kv_namespaces` block and bind both manually under **Workers & Pages → `speediance-mcp` → Settings → Bindings → Add → KV Namespace**. *(Leaving the placeholder IDs unchanged on direct manual import will fail deployment.)*
+2. Go to **Workers & Pages → Create application → Import a repository** and select `speediance-mcp`.
 3. Keep the default build/deploy configuration (`npm run build` / `wrangler deploy`).
+
+### 2. KV Namespaces (`SPEEDIANCE_KV` & `OAUTH_KV`)
+`wrangler.jsonc` declares `SPEEDIANCE_KV` and `OAUTH_KV` without hardcoded IDs, so Wrangler v4 **auto-provisions** any missing namespace on first deploy and **inherits** your existing bindings on subsequent deploys.
+
+- If you already created or bound `SPEEDIANCE_KV` or `OAUTH_KV` under **Workers & Pages → `speediance-mcp` → Settings → Bindings**, those existing bindings are preserved automatically.
+- If you want to pick specific namespaces manually instead of letting Wrangler create them, create them under **Storage & Databases → Workers KV** and bind them in **Settings → Bindings → Add → KV Namespace**.
 
 ### 3. Add Encrypted Secrets
 Go to **Workers & Pages → `speediance-mcp` → Settings → Variables and Secrets** and add these **Secrets** (encrypted):
