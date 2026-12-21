@@ -104,10 +104,20 @@ async function readToolNames(res: Response): Promise<string[]> {
 }
 
 const ALL_TOOLS = [
+  "browse_courses",
+  "browse_programs",
   "create_workout",
+  "delete_workout",
+  "get_calendar",
+  "get_course_details",
+  "get_exercise_history",
+  "get_program_details",
   "get_session_details",
+  "get_training_stats",
+  "get_workout_details",
   "list_sessions",
   "list_workouts",
+  "schedule_course",
   "schedule_workout",
   "search_exercises",
   "update_workout",

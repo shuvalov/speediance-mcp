@@ -69,4 +69,29 @@ export function registerExerciseTools(server: McpServer, client: SpeedianceClien
       }
     },
   );
+
+  server.registerTool(
+    "get_exercise_history",
+    {
+      title: "Get Exercise Progression History",
+      description:
+        "Fetch per-exercise historical progression (date, estimated 1RM, max weight, total volume) and personal records across the returned page.",
+      inputSchema: z.object({
+        exerciseId: z.number().int().positive().describe("Speediance exerciseId (groupId) from search_exercises."),
+        page: z.number().int().min(1).max(50).default(1).describe("1-based page number (default 1, max 50)."),
+        pageSize: z.number().int().min(1).max(50).default(12).describe("Entries per page (default 12, max 50)."),
+      }),
+    },
+    async ({ exerciseId, page, pageSize }) => {
+      try {
+        const history = await client.getExerciseHistory(exerciseId, page, pageSize);
+        return okJson({
+          accountUnit: client.accountUnit,
+          ...history,
+        });
+      } catch (error) {
+        return errJson(error);
+      }
+    },
+  );
 }

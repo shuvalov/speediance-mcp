@@ -1,6 +1,6 @@
 {
   "name": "speediance-mcp",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Personal Speediance Gym Monster 2 MCP Server on Cloudflare Workers",
   "private": true,
   "type": "module",

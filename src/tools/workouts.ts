@@ -1,14 +1,15 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
-import type {
-  AccountUnit,
-  CustomWorkoutAction,
-  CustomWorkoutDetail,
-  CustomWorkoutSummary,
-  CustomWorkoutWritePayload,
-  ResolvedExerciseMeta,
-  SpeedianceClient,
-  SupportedPreset,
+import {
+  RESISTANCE_TRAINING_MODES,
+  type AccountUnit,
+  type CustomWorkoutAction,
+  type CustomWorkoutDetail,
+  type CustomWorkoutSummary,
+  type CustomWorkoutWritePayload,
+  type ResolvedExerciseMeta,
+  type SpeedianceClient,
+  type SupportedPreset,
 } from "../speediance-client.js";
 import { errJson, isValidYmd, kgToWireWeight, okJson } from "./helpers.js";
 
@@ -105,6 +106,15 @@ export const createWorkoutInputSchema = z.object({
     .describe("When true, validate and return the exact normalized wire payload without writing to Speediance."),
 });
 
+export const addExerciseInputSchema = workoutExerciseInputSchema.extend({
+  insertAt: z
+    .number()
+    .int()
+    .min(0)
+    .optional()
+    .describe("Optional 0-based insertion index. Omit to append at the end."),
+});
+
 export const updateWorkoutInputSchema = z
   .object({
     workoutId: z
@@ -117,23 +127,54 @@ export const updateWorkoutInputSchema = z
       .max(30)
       .optional()
       .describe("Targeted updates applied to specific existing exercises while preserving all untouched exercises and metadata."),
+    addExercises: z
+      .array(addExerciseInputSchema)
+      .min(1)
+      .max(20)
+      .optional()
+      .describe("Exercises to add (appended at end or inserted at insertAt)."),
+    removeExerciseIndices: z
+      .array(z.number().int().min(0))
+      .min(1)
+      .max(30)
+      .optional()
+      .describe("0-based indices of existing exercises to remove."),
     exercises: z
       .array(workoutExerciseInputSchema)
       .min(1)
       .max(30)
       .optional()
-      .describe("Optional full exercise list replacement (cannot be combined with exerciseUpdates)."),
+      .describe("Optional full exercise list replacement (cannot be combined with exerciseUpdates, addExercises, or removeExerciseIndices)."),
     dryRun: z
       .boolean()
       .default(false)
       .describe("When true, validate and preview the merged payload without writing to Speediance."),
   })
-  .refine((v) => v.name !== undefined || v.exerciseUpdates !== undefined || v.exercises !== undefined, {
-    message: "Provide at least one field to update: name, exerciseUpdates, or exercises.",
-  })
-  .refine((v) => !(v.exerciseUpdates !== undefined && v.exercises !== undefined), {
-    message: "Specify either exerciseUpdates or exercises, not both.",
-  });
+  .refine(
+    (v) =>
+      v.name !== undefined ||
+      v.exerciseUpdates !== undefined ||
+      v.addExercises !== undefined ||
+      v.removeExerciseIndices !== undefined ||
+      v.exercises !== undefined,
+    {
+      message:
+        "Provide at least one field to update: name, exerciseUpdates, addExercises, removeExerciseIndices, or exercises.",
+    },
+  )
+  .refine(
+    (v) =>
+      !(
+        v.exercises !== undefined &&
+        (v.exerciseUpdates !== undefined ||
+          v.addExercises !== undefined ||
+          v.removeExerciseIndices !== undefined)
+      ),
+    {
+      message:
+        "Specify either full replacement 'exercises' or targeted edits (exerciseUpdates, addExercises, removeExerciseIndices), not both.",
+    },
+  );
 
 export const scheduleWorkoutInputSchema = z.object({
   workoutId: z
@@ -149,9 +190,24 @@ export const scheduleWorkoutInputSchema = z.object({
     .describe("When true, removes the reservation for that date (status=0) instead of adding it (status=1)."),
 });
 
+export const deleteWorkoutInputSchema = z.object({
+  workoutId: z
+    .union([z.string().trim().min(1), z.number().int().positive()])
+    .describe("Existing custom workout template code or numeric ID (from list_workouts)."),
+  confirmName: z
+    .string()
+    .optional()
+    .describe("Exact workout name required to confirm deletion when dryRun is false."),
+  dryRun: z
+    .boolean()
+    .default(false)
+    .describe("When true, preview the workout that would be deleted without calling DELETE."),
+});
+
 export type WorkoutSetInput = z.infer<typeof workoutSetInputSchema>;
 export type WorkoutExerciseInput = z.infer<typeof workoutExerciseInputSchema>;
 export type ExerciseUpdateInput = z.infer<typeof exerciseUpdateInputSchema>;
+export type AddExerciseInput = z.infer<typeof addExerciseInputSchema>;
 
 function encodeActionSets(
   sets: WorkoutSetInput[],
@@ -360,6 +416,174 @@ function findSummaryByIdOrCode(
   return workouts.find((w) => w.code === workoutId || String(w.id) === workoutId);
 }
 
+const MODE_NAME_BY_CODE = new Map<number, string>(
+  RESISTANCE_TRAINING_MODES.map((m) => [m.code, m.name]),
+);
+
+const PRESET_KEY_BY_ID: Record<number, WorkoutPreset> = {
+  [-1]: "custom",
+  1: "gain_muscle",
+  3: "stamina",
+  5: "strength",
+};
+
+function splitCsv(value: unknown): string[] {
+  const s = toStr(value);
+  return s === "" ? [] : s.split(",");
+}
+
+export interface NormalizedWorkoutSet {
+  setNumber: number;
+  side: "left" | "right" | "bilateral";
+  setMode: "reps" | "duration";
+  reps: number | null;
+  durationSeconds: number | null;
+  weight: number | null;
+  rm: number | null;
+  level: number | null;
+  mode: number;
+  modeName: string;
+  restSeconds: number;
+}
+
+export interface NormalizedWorkoutExercise {
+  index: number;
+  exerciseId: number;
+  actionLibraryId: number;
+  name: string;
+  templatePresetId: number;
+  preset: string;
+  capacity: number;
+  sets: NormalizedWorkoutSet[];
+}
+
+export interface NormalizedWorkoutDetail {
+  workoutId: number | string;
+  workoutCode: string;
+  name: string;
+  accountUnit: AccountUnit;
+  deviceType: number | null;
+  bgColor: number | null;
+  totalCapacity: number | null;
+  exerciseCount: number;
+  exercises: NormalizedWorkoutExercise[];
+}
+
+/**
+ * Normalizes a raw Speediance custom workout detail payload (CSV per-set fields)
+ * into structured, LLM-friendly exercise and set objects.
+ */
+export function normalizeWorkoutDetail(
+  detail: CustomWorkoutDetail,
+  accountUnit: AccountUnit,
+): NormalizedWorkoutDetail {
+  const sortedRaw = sortExistingActions(detail);
+  const exercises: NormalizedWorkoutExercise[] = [];
+
+  for (let i = 0; i < sortedRaw.length; i++) {
+    const raw = sortedRaw[i]!;
+    const groupId = Math.trunc(toNumberOr(raw.groupId ?? raw.actionLibraryGroupId, 0));
+    const actionLibraryId = Math.trunc(toNumberOr(raw.actionLibraryId, 0));
+    const templatePresetId = Math.trunc(toNumberOr(raw.templatePresetId, -1));
+    const presetKey = PRESET_KEY_BY_ID[templatePresetId] ?? `preset_${templatePresetId}`;
+    const isRmPreset = templatePresetId !== -1;
+    const isVita = toNumberOr(raw.dataStatType, 0) === 6;
+
+    const repsArr = splitCsv(raw.setsAndReps);
+    const weightsArr = splitCsv(raw.weights);
+    const counterArr = splitCsv(raw.counterweight2 || raw.counterweight);
+    const levelArr = splitCsv(raw.level);
+    const modeArr = splitCsv(raw.sportMode);
+    const restArr = splitCsv(raw.breakTime2 ?? raw.breakTime);
+    const lrArr = splitCsv(raw.leftRight);
+    const selectCompletionArr = splitCsv(raw.selectCompletionMethod);
+    const completionArr = splitCsv(raw.completionMethod);
+    const countTypeArr = splitCsv(raw.countType);
+
+    const setCount = Math.max(
+      repsArr.length,
+      weightsArr.length,
+      counterArr.length,
+      modeArr.length,
+      levelArr.length,
+    );
+
+    const sets: NormalizedWorkoutSet[] = [];
+    for (let s = 0; s < setCount; s++) {
+      const selComp = selectCompletionArr[s];
+      const comp = completionArr[s];
+      const ct = countTypeArr[s];
+      const isTimed = selComp === "0" || comp === "2" || ct === "2";
+      const targetVal = toNumberOr(repsArr[s], 0);
+
+      const lrTok = lrArr[s];
+      const side: NormalizedWorkoutSet["side"] =
+        lrTok === "1" ? "left" : lrTok === "2" ? "right" : "bilateral";
+
+      const modeCode = Math.trunc(toNumberOr(modeArr[s], 1));
+      const modeName = MODE_NAME_BY_CODE.get(modeCode) ?? `Mode ${modeCode}`;
+      const restSeconds = Math.trunc(toNumberOr(restArr[s], 60));
+
+      let weight: number | null = null;
+      let rm: number | null = null;
+      let level: number | null = null;
+
+      if (isRmPreset) {
+        const rmVal = toNumberOr(counterArr[s], 0);
+        rm = rmVal > 0 ? Math.trunc(rmVal) : null;
+      } else if (isVita || (toNumberOr(levelArr[s], 0) > 0 && toNumberOr(weightsArr[s], 0) === 0)) {
+        const lvVal = toNumberOr(levelArr[s], 0);
+        level = lvVal > 0 ? Math.trunc(lvVal) : null;
+      } else {
+        weight = toNumberOr(weightsArr[s], 0);
+      }
+
+      sets.push({
+        setNumber: s + 1,
+        side,
+        setMode: isTimed ? "duration" : "reps",
+        reps: isTimed ? null : Math.trunc(targetVal),
+        durationSeconds: isTimed ? Math.trunc(targetVal) : null,
+        weight,
+        rm,
+        level,
+        mode: modeCode,
+        modeName,
+        restSeconds,
+      });
+    }
+
+    const name =
+      (typeof raw.title === "string" && raw.title.trim()) ||
+      (typeof raw.actionLibraryName === "string" && raw.actionLibraryName.trim()) ||
+      (typeof raw.name === "string" && raw.name.trim()) ||
+      `Exercise ${groupId}`;
+
+    exercises.push({
+      index: i,
+      exerciseId: groupId,
+      actionLibraryId,
+      name,
+      templatePresetId,
+      preset: presetKey,
+      capacity: toNumberOr(raw.capacity, 0),
+      sets,
+    });
+  }
+
+  return {
+    workoutId: detail.id,
+    workoutCode: detail.code ?? "",
+    name: detail.name,
+    accountUnit,
+    deviceType: detail.deviceType !== undefined ? Math.trunc(toNumberOr(detail.deviceType, 1)) : null,
+    bgColor: detail.bgColor !== undefined ? Math.trunc(toNumberOr(detail.bgColor, 0)) : null,
+    totalCapacity: detail.totalCapacity !== undefined ? toNumberOr(detail.totalCapacity, 0) : null,
+    exerciseCount: exercises.length,
+    exercises,
+  };
+}
+
 /**
  * Pure builder for POST /app/v2/customTrainingTemplate creation payloads.
  * Exported for direct unit testing.
@@ -414,6 +638,8 @@ export function buildMergedUpdateWorkoutPayload(
   input: {
     name?: string;
     exerciseUpdates?: ExerciseUpdateInput[];
+    addExercises?: AddExerciseInput[];
+    removeExerciseIndices?: number[];
     exercises?: WorkoutExerciseInput[];
   },
   resolvedMap: Map<number, ResolvedExerciseMeta>,
@@ -460,6 +686,21 @@ export function buildMergedUpdateWorkoutPayload(
     actions.reduce((sum, a) => sum + a.capacity, 0),
   );
 
+  // 1. Validate removeExerciseIndices up front (duplicates & bounds).
+  const removeSet = new Set<number>();
+  for (const idx of input.removeExerciseIndices ?? []) {
+    if (removeSet.has(idx)) {
+      throw new Error(`Duplicate index ${idx} in removeExerciseIndices.`);
+    }
+    if (idx < 0 || idx >= actions.length) {
+      throw new Error(
+        `removeExerciseIndices value ${idx} is out of bounds for workout "${existing.name}" (${actions.length} exercises).`,
+      );
+    }
+    removeSet.add(idx);
+  }
+
+  // 2. Apply exerciseUpdates on original indices (guarding overlap with removeExerciseIndices).
   for (const patch of input.exerciseUpdates ?? []) {
     let targetIndex = -1;
 
@@ -494,6 +735,12 @@ export function buildMergedUpdateWorkoutPayload(
         );
       }
       targetIndex = matchingIndices[0]!;
+    }
+
+    if (removeSet.has(targetIndex)) {
+      throw new Error(
+        `Exercise at index ${targetIndex} cannot be both updated in exerciseUpdates and removed in removeExerciseIndices.`,
+      );
     }
 
     const rawExisting = sortedRaw[targetIndex]!;
@@ -547,6 +794,52 @@ export function buildMergedUpdateWorkoutPayload(
     );
   }
 
+  // 3. Remove indices in descending order so earlier indices stay valid.
+  const sortedRemovals = Array.from(removeSet).sort((a, b) => b - a);
+  for (const idx of sortedRemovals) {
+    const removed = actions[idx]!;
+    actions.splice(idx, 1);
+    totalCapacity -= removed.capacity;
+    changesSummary.push(`Removed exercise ${removed.groupId} (index ${idx})`);
+  }
+
+  // 4. Encode and insert/append addExercises.
+  for (const ex of input.addExercises ?? []) {
+    const meta = resolvedMap.get(ex.exerciseId);
+    if (!meta) {
+      throw new Error(
+        `Missing resolved metadata for exerciseId ${ex.exerciseId}. Call search_exercises to verify a valid ID.`,
+      );
+    }
+
+    const newAction = encodeActionSets(
+      ex.sets,
+      {
+        groupId: meta.exerciseId,
+        actionLibraryId: meta.actionLibraryId,
+        isUnilateral: meta.isUnilateral,
+        dataStatType: meta.dataStatType,
+        ...(meta.supportedPresets ? { supportedPresets: meta.supportedPresets } : {}),
+      },
+      options.accountUnit,
+      ex.preset,
+    );
+
+    const insertPos =
+      ex.insertAt === undefined
+        ? actions.length
+        : Math.max(0, Math.min(ex.insertAt, actions.length));
+    actions.splice(insertPos, 0, newAction);
+    totalCapacity += newAction.capacity;
+    changesSummary.push(
+      `Added exercise ${meta.exerciseId} at index ${insertPos}: ${ex.sets.length} sets${ex.preset !== "custom" ? ` (preset=${ex.preset})` : ""}`,
+    );
+  }
+
+  if (actions.length === 0) {
+    throw new Error("A workout must contain at least one exercise.");
+  }
+
   return {
     payload: {
       id: Math.trunc(numericId),
@@ -582,6 +875,37 @@ export function registerWorkoutTools(server: McpServer, client: SpeedianceClient
           returned: workouts.length,
           workouts,
         });
+      } catch (error) {
+        return errJson(error);
+      }
+    },
+  );
+
+  server.registerTool(
+    "get_workout_details",
+    {
+      title: "Get Custom Workout Details",
+      description:
+        "Fetch normalized exercises, sets, weights or RM presets, modes, and rest times for one saved Speediance custom workout template.",
+      inputSchema: z.object({
+        workoutId: z
+          .union([z.string().trim().min(1), z.number().int().positive()])
+          .describe("Custom workout template code or numeric ID (from list_workouts)."),
+      }),
+    },
+    async ({ workoutId }) => {
+      try {
+        const key = String(workoutId);
+        const summaries = await client.listCustomWorkouts();
+        const match = findSummaryByIdOrCode(summaries, key);
+        const code = match?.code || key;
+        const detail = await client.getCustomWorkoutDetail(code);
+        if (!detail) {
+          return errJson(
+            new Error(`Workout template '${key}' was not found. Call list_workouts to check valid IDs/codes.`),
+          );
+        }
+        return okJson(normalizeWorkoutDetail(detail, client.accountUnit));
       } catch (error) {
         return errJson(error);
       }
@@ -635,10 +959,10 @@ export function registerWorkoutTools(server: McpServer, client: SpeedianceClient
     {
       title: "Update Custom Workout (Guarded Fetch-Merge-Write)",
       description:
-        "Safely update an existing Speediance custom workout template by fetching it first, preserving untouched exercises and preset/metadata fields, merging validated changes, and writing back. Supports switching or updating adaptive RM goal presets ('gain_muscle', 'stamina', 'strength') with per-set rm targets, and guards RM-preset exercises against accidental overwrite with custom weights unless clearPreset=true or preset='custom'. Supports dryRun=true.",
+        "Safely update an existing Speediance custom workout template by fetching it first, preserving untouched exercises and preset/metadata fields, merging validated changes, and writing back. Supports targeted exerciseUpdates, addExercises (append or insertAt), removeExerciseIndices, renaming, adaptive RM goal presets ('gain_muscle', 'stamina', 'strength'), and guards RM-preset exercises against accidental overwrite with custom weights unless clearPreset=true or preset='custom'. Supports dryRun=true.",
       inputSchema: updateWorkoutInputSchema,
     },
-    async ({ workoutId, name, exerciseUpdates, exercises, dryRun }) => {
+    async ({ workoutId, name, exerciseUpdates, addExercises, removeExerciseIndices, exercises, dryRun }) => {
       try {
         const key = String(workoutId);
         const summaries = await client.listCustomWorkouts();
@@ -665,7 +989,10 @@ export function registerWorkoutTools(server: McpServer, client: SpeedianceClient
 
         const idsToResolve = exercises
           ? exercises.map((e) => e.exerciseId)
-          : (exerciseUpdates ?? []).map((u) => u.exerciseId);
+          : [
+              ...(exerciseUpdates ?? []).map((u) => u.exerciseId),
+              ...(addExercises ?? []).map((a) => a.exerciseId),
+            ];
         const resolvedMap =
           idsToResolve.length > 0
             ? await client.resolveExercisesForWrite(idsToResolve)
@@ -673,7 +1000,7 @@ export function registerWorkoutTools(server: McpServer, client: SpeedianceClient
 
         const { payload, changesSummary } = buildMergedUpdateWorkoutPayload(
           existing,
-          { name, exerciseUpdates, exercises },
+          { name, exerciseUpdates, addExercises, removeExerciseIndices, exercises },
           resolvedMap,
           { deviceType: client.deviceType, accountUnit: client.accountUnit },
         );
@@ -735,6 +1062,56 @@ export function registerWorkoutTools(server: McpServer, client: SpeedianceClient
           date,
           deviceType: client.deviceType,
           timezone: client.timezone,
+        });
+      } catch (error) {
+        return errJson(error);
+      }
+    },
+  );
+
+  server.registerTool(
+    "delete_workout",
+    {
+      title: "Delete Custom Workout (Guarded)",
+      description:
+        "Delete a saved Speediance custom workout template. Requires confirmName to match the exact template name when dryRun=false. Supports dryRun=true to preview the target workout first.",
+      inputSchema: deleteWorkoutInputSchema,
+    },
+    async ({ workoutId, confirmName, dryRun }) => {
+      try {
+        const key = String(workoutId);
+        const summaries = await client.listCustomWorkouts();
+        const match = findSummaryByIdOrCode(summaries, key);
+        if (!match) {
+          return errJson(
+            new Error(`Workout template '${key}' was not found. Call list_workouts to check valid IDs/codes.`),
+          );
+        }
+
+        if (dryRun) {
+          return okJson({
+            dryRun: true,
+            workoutId: match.id,
+            workoutCode: match.code,
+            name: match.name,
+            message: "Dry run only — no workout was deleted from Speediance.",
+          });
+        }
+
+        if (confirmName !== match.name) {
+          return errJson(
+            new Error(
+              `Deletion aborted: confirmName must exactly match '${match.name}'. Pass confirmName: "${match.name}" to confirm deletion (or use dryRun: true to preview).`,
+            ),
+          );
+        }
+
+        await client.deleteCustomWorkout(match.id);
+        return okJson({
+          deleted: true,
+          workoutId: match.id,
+          workoutCode: match.code,
+          name: match.name,
         });
       } catch (error) {
         return errJson(error);

@@ -142,6 +142,119 @@ export interface CustomWorkoutWritePayload {
   bgColor: number;
 }
 
+export interface CalendarPlanEntry {
+  entryId: number | string | null;
+  code: string;
+  courseId: number | null;
+  title: string;
+  isReservation: boolean;
+  programName: string | null;
+}
+
+export interface CalendarDay {
+  date: string;
+  entries: CalendarPlanEntry[];
+}
+
+export interface ExerciseHistoryRow {
+  date: string;
+  oneRepMax: number | null;
+  maxWeight: number | null;
+  totalCapacity: number | null;
+}
+
+export interface ExerciseHistoryPr {
+  value: number;
+  date: string;
+}
+
+export interface ExerciseHistoryResult {
+  exerciseId: number;
+  page: number;
+  pageSize: number;
+  personalRecords: {
+    bestOneRepMax: ExerciseHistoryPr | null;
+    bestMaxWeight: ExerciseHistoryPr | null;
+    bestVolume: ExerciseHistoryPr | null;
+  };
+  entries: ExerciseHistoryRow[];
+}
+
+export interface TrainingStatsResult {
+  startDate: string;
+  endDate: string;
+  trainingTimeSeconds: number | null;
+  calories: number | null;
+  totalVolume: number | null;
+  extraStats: Record<string, number>;
+}
+
+export interface CatalogCourse {
+  courseId: number;
+  title: string;
+  durationMinute: number | null;
+  difficultyId: number | null;
+  difficulty: string;
+  categories: string[];
+  deviceType: number | null;
+  trainedUserCount: number | null;
+  isNew: boolean;
+  isHot: boolean;
+}
+
+export interface CourseExerciseSummary {
+  exerciseId: number | null;
+  actionLibraryId: number | null;
+  name: string;
+  primaryMuscle: string;
+  completionMethod: number | null;
+  setsAndReps: string;
+  recommendedWeightKg: number | null;
+  burningTimesSeconds: number | null;
+}
+
+export interface CourseDetail {
+  courseId: number;
+  title: string;
+  durationMinute: number | null;
+  estimatedCalorie: number | null;
+  estimatedCapacity: number | null;
+  exercises: CourseExerciseSummary[];
+}
+
+export interface CatalogProgram {
+  programId: number;
+  name: string;
+  description: string;
+  weekCount: number | null;
+  weekTrainingFrequency: number | null;
+  difficultyId: number | null;
+  difficulty: string;
+  deviceType: number | null;
+  isHot: boolean;
+}
+
+export interface ProgramDetail {
+  programId: number;
+  name: string;
+  description: string;
+  weekCount: number | null;
+  weekTrainingFrequency: number | null;
+  difficulty: string;
+  weeks: Array<{
+    week: number;
+    days: Array<{
+      day: number;
+      isRestDay: boolean;
+      courses: Array<{
+        courseId: number;
+        title: string;
+        durationMinute: number | null;
+      }>;
+    }>;
+  }>;
+}
+
 export const DEFAULT_VERSION_CODE = "40400";
 export const DEFAULT_DEVICE_TYPE = 1;
 export const DEFAULT_TIMEZONE = "GMT+00:00";
@@ -152,11 +265,19 @@ const CATALOG_TTL_SECONDS = 24 * 60 * 60; // 86400s
 const SESSION_DETAIL_TTL_SECONDS = 7 * 24 * 60 * 60; // 604800s
 const CATALOG_CHUNK_SIZE = 50;
 const CATALOG_MAX_SUBREQUESTS = 38;
+const COURSES_MAX_PAGES = 15;
+const PROGRAMS_MAX_PAGES = 10;
 const MAX_UNCACHED_EXERCISE_RESOLVES = 15;
 const CODE_TOKEN_EXPIRED = 91;
 const CODE_VERSION_GATED = 98;
 const CODE_PARAM_ERROR = 10;
 const CODE_ALREADY_EXISTS = 14;
+
+const DIFFICULTY_NAMES: Record<number, string> = {
+  1: "Beginner",
+  2: "Intermediate",
+  3: "Advanced",
+};
 
 const MOBILE_DEVICES_HEADER =
   '{"brand":"google","device":"emulator64","deviceType":"sdk_gphone64","os":"","os_version":"31","manufacturer":"Google"}';
@@ -1233,5 +1354,519 @@ export class SpeedianceClient {
     }
 
     return true;
+  }
+
+  /**
+   * Deletes a saved custom workout template by numeric ID.
+   */
+  async deleteCustomWorkout(templateId: number | string): Promise<boolean> {
+    const env = await this.request(
+      "DELETE",
+      `/app/customTrainingTemplate?ids=${encodeURIComponent(String(templateId))}`,
+    );
+    if (env.code !== 0) {
+      throw new SpeedianceApiError(
+        `Failed to delete workout template '${templateId}' (code ${env.code}): ${envelopeMessage(env)}`,
+        { code: env.code },
+      );
+    }
+    return true;
+  }
+
+  /**
+   * Fetches the monthly training calendar (YYYY-MM).
+   */
+  async getCalendarMonth(month: string): Promise<CalendarDay[]> {
+    const env = await this.request(
+      "GET",
+      `/app/v5/trainingCalendar/monthNew?date=${encodeURIComponent(month)}&selectedDeviceType=${this.deviceType}`,
+    );
+    if (env.code !== 0) {
+      throw new SpeedianceApiError(
+        `Failed to fetch calendar for '${month}' (code ${env.code}): ${envelopeMessage(env)}`,
+        { code: env.code },
+      );
+    }
+
+    const rawDays = Array.isArray(env.data) ? env.data : [];
+    const days: CalendarDay[] = [];
+
+    for (const rawDay of rawDays) {
+      if (!isRecord(rawDay) || typeof rawDay.date !== "string") continue;
+      const rawPlans = Array.isArray(rawDay.trainingPlanList) ? rawDay.trainingPlanList : [];
+      const entries: CalendarPlanEntry[] = [];
+
+      for (const p of rawPlans) {
+        if (!isRecord(p)) continue;
+        const entryId =
+          typeof p.id === "number" || typeof p.id === "string" ? p.id : null;
+        const code =
+          typeof p.code === "string" && p.code.trim()
+            ? p.code.trim()
+            : typeof p.templateCode === "string"
+              ? p.templateCode.trim()
+              : "";
+        const courseId = toNumber(p.courseId);
+        const title =
+          typeof p.title === "string" && p.title.trim() ? p.title.trim() : "Workout";
+        const programName =
+          typeof p.exclusivePlanName === "string" && p.exclusivePlanName.trim()
+            ? p.exclusivePlanName.trim()
+            : null;
+
+        entries.push({
+          entryId,
+          code,
+          courseId: courseId === null ? null : Math.trunc(courseId),
+          title,
+          isReservation: p.isReservation !== false,
+          programName,
+        });
+      }
+
+      days.push({ date: rawDay.date, entries });
+    }
+
+    return days;
+  }
+
+  /**
+   * Fetches per-exercise progression history and calculates PRs across the returned page.
+   */
+  async getExerciseHistory(
+    exerciseId: number,
+    page = 1,
+    pageSize = 12,
+  ): Promise<ExerciseHistoryResult> {
+    const env = await this.request(
+      "GET",
+      `/app/actionLibraryGroup/userActionStatPage?id=${exerciseId}&pageNo=${page}&pageSize=${pageSize}`,
+    );
+    if (env.code !== 0) {
+      throw new SpeedianceApiError(
+        `Failed to fetch history for exercise ${exerciseId} (code ${env.code}): ${envelopeMessage(env)}`,
+        { code: env.code },
+      );
+    }
+
+    let rawRows: unknown[] = [];
+    if (Array.isArray(env.data)) {
+      rawRows = env.data;
+    } else if (isRecord(env.data)) {
+      if (Array.isArray(env.data.records)) {
+        rawRows = env.data.records;
+      } else if (Array.isArray(env.data.list)) {
+        rawRows = env.data.list;
+      }
+    }
+
+    const entries: ExerciseHistoryRow[] = [];
+    let bestOneRepMax: ExerciseHistoryPr | null = null;
+    let bestMaxWeight: ExerciseHistoryPr | null = null;
+    let bestVolume: ExerciseHistoryPr | null = null;
+
+    for (const row of rawRows) {
+      if (!isRecord(row)) continue;
+      const date = typeof row.dayStr === "string" ? row.dayStr.trim() : "";
+      const oneRepMax = toNumber(row.oneRepMax);
+      const maxWeight = toNumber(row.maxWeight);
+      const totalCapacity = toNumber(row.totalCapacity);
+
+      entries.push({ date, oneRepMax, maxWeight, totalCapacity });
+
+      if (oneRepMax !== null && (!bestOneRepMax || oneRepMax > bestOneRepMax.value)) {
+        bestOneRepMax = { value: oneRepMax, date };
+      }
+      if (maxWeight !== null && (!bestMaxWeight || maxWeight > bestMaxWeight.value)) {
+        bestMaxWeight = { value: maxWeight, date };
+      }
+      if (totalCapacity !== null && (!bestVolume || totalCapacity > bestVolume.value)) {
+        bestVolume = { value: totalCapacity, date };
+      }
+    }
+
+    return {
+      exerciseId,
+      page,
+      pageSize,
+      personalRecords: {
+        bestOneRepMax,
+        bestMaxWeight,
+        bestVolume,
+      },
+      entries,
+    };
+  }
+
+  /**
+   * Fetches aggregated training statistics across a date range.
+   */
+  async getTrainingStats(startDate: string, endDate: string): Promise<TrainingStatsResult> {
+    const env = await this.request(
+      "GET",
+      `/mobile/v2/report/userTrainingDataStat?startDate=${encodeURIComponent(startDate)}&endDate=${encodeURIComponent(endDate)}`,
+    );
+    if (env.code !== 0) {
+      throw new SpeedianceApiError(
+        `Failed to fetch training stats (${startDate} to ${endDate}, code ${env.code}): ${envelopeMessage(env)}`,
+        { code: env.code },
+      );
+    }
+
+    const data = isRecord(env.data) ? env.data : {};
+    const extraStats: Record<string, number> = {};
+    for (const [k, v] of Object.entries(data)) {
+      if (k === "trainingTime" || k === "calorie" || k === "totalCapacity") continue;
+      if (typeof v === "number" && Number.isFinite(v)) {
+        extraStats[k] = v;
+      }
+    }
+
+    return {
+      startDate,
+      endDate,
+      trainingTimeSeconds: toNumber(data.trainingTime),
+      calories: toNumber(data.calorie),
+      totalVolume: toNumber(data.totalCapacity),
+      extraStats,
+    };
+  }
+
+  private coursesCacheKey(): string {
+    return `speediance:courses:v1:${this.region}:${this.deviceType}:${this.versionCode}`;
+  }
+
+  /**
+   * Fetches and caches the official Speediance courses catalog (24h KV TTL).
+   */
+  async getCoursesCatalog(
+    forceRefresh = false,
+  ): Promise<{ courses: CatalogCourse[]; fromCache: boolean; truncated: boolean }> {
+    const cacheKey = this.coursesCacheKey();
+    if (!forceRefresh) {
+      const cached = await this.kvGetJson<CatalogCourse[]>(cacheKey);
+      if (cached && cached.length > 0) {
+        return { courses: cached, fromCache: true, truncated: false };
+      }
+    }
+
+    const seen = new Set<number>();
+    const courses: CatalogCourse[] = [];
+    let truncated = false;
+
+    for (let page = 1; page <= COURSES_MAX_PAGES; page++) {
+      const env = await this.request(
+        "GET",
+        `/app/v2/course/page?pageNo=${page}&pageSize=200`,
+      );
+      if (env.code !== 0) {
+        throw new SpeedianceApiError(
+          `Failed to fetch official courses (page ${page}, code ${env.code}): ${envelopeMessage(env)}`,
+          { code: env.code },
+        );
+      }
+
+      const batch = Array.isArray(env.data) ? env.data : [];
+      for (const row of batch) {
+        if (!isRecord(row)) continue;
+        const rawId = toNumber(row.id);
+        if (rawId === null || rawId <= 0) continue;
+        const courseId = Math.trunc(rawId);
+        if (seen.has(courseId)) continue;
+        seen.add(courseId);
+
+        const diffNum = toNumber(row.difficultyId);
+        const difficultyId = diffNum === null ? null : Math.trunc(diffNum);
+        const categories: string[] = [];
+        if (Array.isArray(row.categoryList)) {
+          for (const cat of row.categoryList) {
+            if (isRecord(cat) && typeof cat.categoryName === "string" && cat.categoryName.trim()) {
+              categories.push(cat.categoryName.trim());
+            }
+          }
+        }
+
+        const dt = toNumber(row.deviceType);
+        const trained = toNumber(row.trainedUserCount);
+        courses.push({
+          courseId,
+          title:
+            typeof row.courseTitle === "string" && row.courseTitle.trim()
+              ? row.courseTitle.trim()
+              : typeof row.title === "string" && row.title.trim()
+                ? row.title.trim()
+                : `Course ${courseId}`,
+          durationMinute: toNumber(row.durationMinute),
+          difficultyId,
+          difficulty:
+            difficultyId !== null ? (DIFFICULTY_NAMES[difficultyId] ?? `Level ${difficultyId}`) : "Unknown",
+          categories,
+          deviceType: dt === null ? null : Math.trunc(dt),
+          trainedUserCount: trained === null ? null : Math.trunc(trained),
+          isNew: toTruthy(row.isNew),
+          isHot: toTruthy(row.isHot),
+        });
+      }
+
+      if (batch.length < 200) {
+        break;
+      }
+      if (page === COURSES_MAX_PAGES) {
+        truncated = true;
+      }
+    }
+
+    if (courses.length > 0) {
+      await this.kvPutJson(cacheKey, courses, CATALOG_TTL_SECONDS);
+    }
+
+    return { courses, fromCache: false, truncated };
+  }
+
+  /**
+   * Fetches detail and exercise breakdown for one official Speediance course.
+   */
+  async getCourseDetail(courseId: number): Promise<CourseDetail | null> {
+    const env = await this.request("GET", `/app/v2/course/info/${courseId}?weightConfig=1`);
+    if (env.code !== 0) {
+      throw new SpeedianceApiError(
+        `Failed to fetch course ${courseId} (code ${env.code}): ${envelopeMessage(env)}`,
+        { code: env.code },
+      );
+    }
+    if (!isRecord(env.data)) return null;
+
+    const d = env.data;
+    const rawList = Array.isArray(d.actionLibraryList) ? d.actionLibraryList : [];
+    const exercises: CourseExerciseSummary[] = [];
+
+    for (const ex of rawList) {
+      if (!isRecord(ex)) continue;
+      const groupId = toNumber(ex.groupId ?? ex.actionLibraryGroupId);
+      const actionLibraryId = toNumber(ex.actionLibraryId ?? ex.id);
+      const cm = toNumber(ex.completionMethod);
+      const burning = toNumber(ex.burningTimes);
+      exercises.push({
+        exerciseId: groupId === null ? null : Math.trunc(groupId),
+        actionLibraryId: actionLibraryId === null ? null : Math.trunc(actionLibraryId),
+        name:
+          typeof ex.title === "string" && ex.title.trim()
+            ? ex.title.trim()
+            : typeof ex.name === "string" && ex.name.trim()
+              ? ex.name.trim()
+              : "Exercise",
+        primaryMuscle:
+          typeof ex.mainMuscleGroupName === "string" ? ex.mainMuscleGroupName.trim() : "",
+        completionMethod: cm === null ? null : Math.trunc(cm),
+        setsAndReps: ex.setsAndReps !== undefined && ex.setsAndReps !== null ? String(ex.setsAndReps) : "",
+        recommendedWeightKg: toNumber(ex.recommendedWeight),
+        burningTimesSeconds: burning === null ? null : Math.trunc(burning),
+      });
+    }
+
+    return {
+      courseId,
+      title:
+        typeof d.courseTitle === "string" && d.courseTitle.trim()
+          ? d.courseTitle.trim()
+          : typeof d.title === "string" && d.title.trim()
+            ? d.title.trim()
+            : `Course ${courseId}`,
+      durationMinute: toNumber(d.durationMinute),
+      estimatedCalorie: toNumber(d.estimatedCalorie),
+      estimatedCapacity: toNumber(d.estimatedCapacity),
+      exercises,
+    };
+  }
+
+  /**
+   * Schedules (status=1) or unschedules (status=0) an official Speediance course on a target date.
+   */
+  async scheduleCourse(
+    courseId: number,
+    date: string,
+    status: 0 | 1 = 1,
+  ): Promise<boolean> {
+    const env = await this.request("POST", "/app/courseReservation", {
+      status,
+      deviceType: this.deviceType,
+      thatDay: date,
+      courseId,
+    });
+
+    if (env.code === CODE_PARAM_ERROR) {
+      throw new SpeedianceApiError(
+        `Speediance rejected course schedule request for '${date}' (code 10: ${envelopeMessage(env)}). Verify the date is today or later in timezone '${this.timezone}'.`,
+        { code: CODE_PARAM_ERROR },
+      );
+    }
+    if (env.code === CODE_ALREADY_EXISTS) {
+      throw new SpeedianceApiError(
+        `Course ${courseId} is already scheduled on '${date}' (code 14: ${envelopeMessage(env)}).`,
+        { code: CODE_ALREADY_EXISTS },
+      );
+    }
+    if (env.code !== 0) {
+      throw new SpeedianceApiError(
+        `Failed to ${status === 1 ? "schedule" : "unschedule"} course ${courseId} on '${date}' (code ${env.code}): ${envelopeMessage(env)}`,
+        { code: env.code },
+      );
+    }
+
+    if (env.data !== true) {
+      throw new SpeedianceApiError(
+        `Unexpected course schedule response for course ${courseId} on '${date}': expected data=true, received ${JSON.stringify(env.data)}`,
+      );
+    }
+
+    return true;
+  }
+
+  private programsCacheKey(): string {
+    return `speediance:programs:v1:${this.region}:${this.deviceType}:${this.versionCode}`;
+  }
+
+  /**
+   * Fetches and caches the official Speediance multi-week programs catalog (24h KV TTL).
+   */
+  async getProgramsCatalog(
+    forceRefresh = false,
+  ): Promise<{ programs: CatalogProgram[]; fromCache: boolean; truncated: boolean }> {
+    const cacheKey = this.programsCacheKey();
+    if (!forceRefresh) {
+      const cached = await this.kvGetJson<CatalogProgram[]>(cacheKey);
+      if (cached && cached.length > 0) {
+        return { programs: cached, fromCache: true, truncated: false };
+      }
+    }
+
+    const seen = new Set<number>();
+    const programs: CatalogProgram[] = [];
+    let truncated = false;
+
+    for (let page = 1; page <= PROGRAMS_MAX_PAGES; page++) {
+      const env = await this.request(
+        "GET",
+        `/mobile/exclusivePlan/page?pageNo=${page}&pageSize=200`,
+      );
+      if (env.code !== 0) {
+        throw new SpeedianceApiError(
+          `Failed to fetch official programs (page ${page}, code ${env.code}): ${envelopeMessage(env)}`,
+          { code: env.code },
+        );
+      }
+
+      const batch = Array.isArray(env.data) ? env.data : [];
+      for (const row of batch) {
+        if (!isRecord(row)) continue;
+        const rawId = toNumber(row.id);
+        if (rawId === null || rawId <= 0) continue;
+        const programId = Math.trunc(rawId);
+        if (seen.has(programId)) continue;
+        seen.add(programId);
+
+        const diffNum = toNumber(row.difficultyId);
+        const difficultyId = diffNum === null ? null : Math.trunc(diffNum);
+        const dt = toNumber(row.deviceType);
+        programs.push({
+          programId,
+          name:
+            typeof row.name === "string" && row.name.trim()
+              ? row.name.trim()
+              : `Program ${programId}`,
+          description: typeof row.description === "string" ? row.description.trim() : "",
+          weekCount: toNumber(row.weekCount),
+          weekTrainingFrequency: toNumber(row.weekTrainingFrequency),
+          difficultyId,
+          difficulty:
+            difficultyId !== null ? (DIFFICULTY_NAMES[difficultyId] ?? `Level ${difficultyId}`) : "Unknown",
+          deviceType: dt === null ? null : Math.trunc(dt),
+          isHot: toTruthy(row.isHot),
+        });
+      }
+
+      if (batch.length < 200) {
+        break;
+      }
+      if (page === PROGRAMS_MAX_PAGES) {
+        truncated = true;
+      }
+    }
+
+    if (programs.length > 0) {
+      await this.kvPutJson(cacheKey, programs, CATALOG_TTL_SECONDS);
+    }
+
+    return { programs, fromCache: false, truncated };
+  }
+
+  /**
+   * Fetches full week-by-week and day-by-day structure for one official Speediance program.
+   */
+  async getProgramDetail(programId: number): Promise<ProgramDetail | null> {
+    const env = await this.request("GET", `/app/exclusivePlan/${programId}`);
+    if (env.code !== 0) {
+      throw new SpeedianceApiError(
+        `Failed to fetch program ${programId} (code ${env.code}): ${envelopeMessage(env)}`,
+        { code: env.code },
+      );
+    }
+    if (!isRecord(env.data)) return null;
+
+    const d = env.data;
+    const diffNum = toNumber(d.difficultyId);
+    const difficultyId = diffNum === null ? null : Math.trunc(diffNum);
+    const rawWeeks = Array.isArray(d.exclusivePlanWeekList) ? d.exclusivePlanWeekList : [];
+
+    const weeks: ProgramDetail["weeks"] = [];
+    for (const w of rawWeeks) {
+      if (!isRecord(w)) continue;
+      const weekNum = toInt(w.week, weeks.length + 1);
+      const rawDays = Array.isArray(w.exclusivePlanDayList) ? w.exclusivePlanDayList : [];
+      const days: ProgramDetail["weeks"][number]["days"] = [];
+
+      for (const day of rawDays) {
+        if (!isRecord(day)) continue;
+        const dayNum = toInt(day.day, days.length + 1);
+        const rawCourses = Array.isArray(day.courseList) ? day.courseList : [];
+        const courses: ProgramDetail["weeks"][number]["days"][number]["courses"] = [];
+
+        for (const c of rawCourses) {
+          if (!isRecord(c)) continue;
+          const cid = toNumber(c.id);
+          if (cid === null) continue;
+          courses.push({
+            courseId: Math.trunc(cid),
+            title:
+              typeof c.courseTitle === "string" && c.courseTitle.trim()
+                ? c.courseTitle.trim()
+                : typeof c.title === "string" && c.title.trim()
+                  ? c.title.trim()
+                  : `Course ${Math.trunc(cid)}`,
+            durationMinute: toNumber(c.durationMinute),
+          });
+        }
+
+        days.push({
+          day: dayNum,
+          isRestDay: courses.length === 0,
+          courses,
+        });
+      }
+
+      weeks.push({ week: weekNum, days });
+    }
+
+    return {
+      programId,
+      name:
+        typeof d.name === "string" && d.name.trim() ? d.name.trim() : `Program ${programId}`,
+      description: typeof d.description === "string" ? d.description.trim() : "",
+      weekCount: toNumber(d.weekCount) ?? weeks.length,
+      weekTrainingFrequency: toNumber(d.weekTrainingFrequency),
+      difficulty:
+        difficultyId !== null ? (DIFFICULTY_NAMES[difficultyId] ?? `Level ${difficultyId}`) : "Unknown",
+      weeks,
+    };
   }
 }

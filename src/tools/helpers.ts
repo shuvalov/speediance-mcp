@@ -56,8 +56,53 @@ export function isValidYmd(value: string): boolean {
   );
 }
 
-export function todayYmd(): string {
-  return new Date().toISOString().slice(0, 10);
+export function isValidYm(value: string): boolean {
+  const match = /^(\d{4})-(\d{2})$/.exec(value);
+  if (!match) return false;
+  const month = Number(match[2]);
+  return month >= 1 && month <= 12;
+}
+
+export function todayYmd(timezone?: string, now: Date = new Date()): string {
+  const tz = timezone?.trim();
+  if (!tz || tz.toUpperCase() === "GMT" || tz.toUpperCase() === "UTC") {
+    return now.toISOString().slice(0, 10);
+  }
+
+  const offsetMatch = /^(?:GMT|UTC)([+-])(\d{1,2})(?::?(\d{2}))?$/i.exec(tz);
+  if (offsetMatch) {
+    const sign = offsetMatch[1] === "-" ? -1 : 1;
+    const hours = Number(offsetMatch[2]);
+    const minutes = Number(offsetMatch[3] ?? "0");
+    if (hours <= 14 && minutes < 60) {
+      const shiftedMs = now.getTime() + sign * (hours * 60 + minutes) * 60_000;
+      return new Date(shiftedMs).toISOString().slice(0, 10);
+    }
+    return now.toISOString().slice(0, 10);
+  }
+
+  try {
+    const parts = new Intl.DateTimeFormat("en-US", {
+      timeZone: tz,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).formatToParts(now);
+    const year = parts.find((p) => p.type === "year")?.value;
+    const month = parts.find((p) => p.type === "month")?.value;
+    const day = parts.find((p) => p.type === "day")?.value;
+    if (year && month && day) {
+      return `${year}-${month}-${day}`;
+    }
+  } catch {
+    // Invalid timezone falls back to UTC.
+  }
+
+  return now.toISOString().slice(0, 10);
+}
+
+export function currentYm(timezone?: string, now: Date = new Date()): string {
+  return todayYmd(timezone, now).slice(0, 7);
 }
 
 export function addDaysYmd(ymd: string, deltaDays: number): string {

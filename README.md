@@ -7,17 +7,27 @@ This server connects AI clients to your Speediance Gym Monster 2 or Gym Monster 
 It exposes two endpoints:
 
 - `POST /mcp` — MCP endpoint protected by OAuth 2.1 (required by Gemini) or a static Bearer token.
-- `GET /health` — Status endpoint that does not require authentication. It returns `{"status":"ok","version":"1.1.0"}`.
+- `GET /health` — Status endpoint that does not require authentication. It returns `{"status":"ok","version":"1.2.0"}`.
 
 ### Tools
 
 1. **`list_sessions`** (`startDate?`, `endDate?`, `limit?`) — Returns up to 30 session summaries with ID, date, title, duration, calories, total volume, and exercise count.
 2. **`get_session_details`** (`sessionId`, `namespace?`) — Returns normalized per-exercise and per-set data for one session.
-3. **`search_exercises`** (`query?`, `muscleGroup?`, `equipment?`, `limit?`, `forceRefresh?`) — Searches the exercise catalog and returns IDs, muscles, modes, RM presets, cable metadata, and equipment.
-4. **`list_workouts`** (`limit?`) — Returns your custom workout templates.
-5. **`create_workout`** (`name`, `exercises`, `dryRun?`) — Creates a custom workout template. Use `preset` (`gain_muscle`, `stamina`, or `strength`) and `rm` for adaptive load, or `weightKg` for fixed load. Set `dryRun` to `true` to preview the payload first.
-6. **`update_workout`** (`workoutId`, `name?`, `exerciseUpdates?`, `exercises?`, `dryRun?`) — Updates a workout template and keeps unchanged fields. Pass `preset` and `rm` to set or change an adaptive RM preset.
-7. **`schedule_workout`** (`workoutId`, `date`, `unschedule?`) — Schedules or removes a workout template for a `YYYY-MM-DD` date.
+3. **`get_training_stats`** (`startDate?`, `endDate?`) — Returns total duration, calories, and volume for a date range.
+4. **`search_exercises`** (`query?`, `muscleGroup?`, `equipment?`, `limit?`, `forceRefresh?`) — Searches the exercise catalog and returns IDs, muscles, modes, RM presets, cable metadata, and equipment.
+5. **`get_exercise_history`** (`exerciseId`, `page?`, `pageSize?`) — Returns historical estimated 1RM, max weight, volume, and personal records for one exercise.
+6. **`list_workouts`** (`limit?`) — Returns your custom workout templates.
+7. **`get_workout_details`** (`workoutId`) — Returns normalized exercises, sets, weights, RM presets, modes, and rest times for one custom workout.
+8. **`create_workout`** (`name`, `exercises`, `dryRun?`) — Creates a custom workout template. Use `preset` (`gain_muscle`, `stamina`, or `strength`) and `rm` for adaptive load, or `weightKg` for fixed load. Set `dryRun` to `true` to preview the payload first.
+9. **`update_workout`** (`workoutId`, `name?`, `exerciseUpdates?`, `addExercises?`, `removeExerciseIndices?`, `exercises?`, `dryRun?`) — Updates a workout template and keeps unchanged fields. Use `addExercises` and `removeExerciseIndices` to add or delete exercises. Pass `preset` and `rm` to set or change an adaptive RM preset.
+10. **`delete_workout`** (`workoutId`, `confirmName?`, `dryRun?`) — Deletes a custom workout template. Pass the exact `confirmName` to confirm deletion, or set `dryRun` to `true` to preview first.
+11. **`schedule_workout`** (`workoutId`, `date`, `unschedule?`) — Schedules or removes a custom workout template for a `YYYY-MM-DD` date.
+12. **`get_calendar`** (`month?`, `includeCompleted?`) — Returns scheduled custom workouts, official programs, and completed sessions for a `YYYY-MM` month.
+13. **`browse_courses`** (`query?`, `category?`, `difficulty?`, `limit?`, `forceRefresh?`) — Searches official Speediance single-session courses.
+14. **`get_course_details`** (`courseId`) — Returns estimated duration, calories, volume, and exercises for one official course.
+15. **`schedule_course`** (`courseId`, `date`, `unschedule?`) — Schedules or removes an official course for a `YYYY-MM-DD` date.
+16. **`browse_programs`** (`query?`, `difficulty?`, `limit?`, `forceRefresh?`) — Searches official multi-week Speediance programs. Schedule multi-week programs in the Speediance mobile app.
+17. **`get_program_details`** (`programId`) — Returns the week and day course schedule for one official program.
 
 ---
 
@@ -50,7 +60,7 @@ Check the health endpoint (this endpoint does not require authentication):
 curl https://<your-worker>.workers.dev/health
 ```
 
-The response is `{"status":"ok","version":"1.1.0"}`.
+The response is `{"status":"ok","version":"1.2.0"}`.
 
 Check OAuth discovery:
 
