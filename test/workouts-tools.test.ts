@@ -365,3 +365,245 @@ describe("update_workout guarded fetch-merge-write", () => {
     });
   });
 });
+
+describe("RM goal presets (gain_muscle, stamina, strength)", () => {
+  it("builds gain_muscle, stamina, and strength payloads with explicit and default rm", () => {
+    const meta = makeMetaMap();
+    const parsed = createWorkoutInputSchema.parse({
+      name: "Adaptive Goals",
+      exercises: [
+        {
+          exerciseId: 304,
+          preset: "gain_muscle",
+          sets: [
+            { reps: 10, rm: 11, mode: 1, restSeconds: 60 },
+            { reps: 12, mode: 5, restSeconds: 60 }, // default rm=13
+          ],
+        },
+        {
+          exerciseId: 304,
+          preset: "strength",
+          sets: [{ reps: 5, rm: 6, mode: 1, restSeconds: 90 }],
+        },
+        {
+          exerciseId: 304,
+          preset: "stamina",
+          sets: [{ reps: 15, rm: 18, mode: 1, restSeconds: 45 }],
+        },
+      ],
+    });
+
+    const payload = buildCreateWorkoutPayload(parsed, meta, {
+      deviceType: 1,
+      accountUnit: "kg",
+    });
+
+    const gain = payload.actionLibraryList[0]!;
+    expect(gain.templatePresetId).toBe(1);
+    expect(gain.weights).toBe("3.5,3.5");
+    expect(gain.counterweight2).toBe("11,13");
+    expect(gain.counterweight).toBe("11,13");
+    expect(gain.capacity).toBeCloseTo((10 * 11 + 12 * 13) * 2.2);
+
+    const strength = payload.actionLibraryList[1]!;
+    expect(strength.templatePresetId).toBe(5);
+    expect(strength.weights).toBe("3.5");
+    expect(strength.counterweight2).toBe("6");
+    expect(strength.counterweight).toBe("6");
+    expect(strength.capacity).toBeCloseTo(5 * 6 * 2.2);
+
+    const stamina = payload.actionLibraryList[2]!;
+    expect(stamina.templatePresetId).toBe(3);
+    expect(stamina.weights).toBe("3.5");
+    expect(stamina.counterweight2).toBe("18");
+    expect(stamina.counterweight).toBe("18");
+    expect(stamina.capacity).toBeCloseTo(15 * 18 * 2.2);
+  });
+
+  it("rejects out-of-range rm, rm on custom preset, weightKg with RM preset, Vita RM preset, and unsupported presets", () => {
+    const meta = makeMetaMap();
+    meta.set(800, {
+      exerciseId: 800,
+      actionLibraryId: 8000,
+      name: "Limited Exercise",
+      isUnilateral: false,
+      isBarbell: false,
+      dataStatType: 1,
+      completionMethod: 1,
+      supportedPresets: [{ id: 1, key: "gain_muscle", name: "Gain Muscle (RM)", rmRange: [9, 13] }],
+    });
+
+    const run = (input: unknown) =>
+      buildCreateWorkoutPayload(createWorkoutInputSchema.parse(input), meta, {
+        deviceType: 1,
+        accountUnit: "kg",
+      });
+
+    // Out-of-range rm for gain_muscle (9-13)
+    expect(() =>
+      run({
+        name: "Bad RM",
+        exercises: [{ exerciseId: 304, preset: "gain_muscle", sets: [{ reps: 10, rm: 5 }] }],
+      }),
+    ).toThrow(/9-13 RM/);
+
+    // rm provided with custom preset
+    expect(() =>
+      run({
+        name: "RM on Custom",
+        exercises: [{ exerciseId: 304, preset: "custom", sets: [{ reps: 10, weightKg: 20, rm: 10 }] }],
+      }),
+    ).toThrow(/rm can only be set/);
+
+    // weightKg > 0 provided with RM preset
+    expect(() =>
+      run({
+        name: "Weight on RM",
+        exercises: [{ exerciseId: 304, preset: "strength", sets: [{ reps: 5, rm: 6, weightKg: 40 }] }],
+      }),
+    ).toThrow(/Do not set weightKg/);
+
+    // RM preset on Vita exercise
+    expect(() =>
+      run({
+        name: "Vita RM",
+        exercises: [{ exerciseId: 700, preset: "gain_muscle", sets: [{ reps: 10, rm: 10 }] }],
+      }),
+    ).toThrow(/Vita exercise/);
+
+    // Unsupported preset when supportedPresets is populated
+    expect(() =>
+      run({
+        name: "Unsupported Preset",
+        exercises: [{ exerciseId: 800, preset: "strength", sets: [{ reps: 5, rm: 6 }] }],
+      }),
+    ).toThrow(/does not support preset 'strength'/);
+  });
+
+  it("supports converting custom to RM preset and updating an existing RM preset in update_workout", () => {
+    const existing = makeExistingDetail();
+
+    // Convert custom exercise (304) to gain_muscle RM preset
+    const converted = buildMergedUpdateWorkoutPayload(
+      existing,
+      {
+        exerciseUpdates: [
+          {
+            exerciseId: 304,
+            preset: "gain_muscle",
+            sets: [
+              { reps: 10, weightKg: 0, rm: 11, mode: 1, restSeconds: 60 },
+              { reps: 10, weightKg: 0, rm: 12, mode: 1, restSeconds: 60 },
+            ],
+            clearPreset: false,
+          },
+        ],
+      },
+      makeMetaMap(),
+      { deviceType: 1, accountUnit: "kg" },
+    );
+    const ex304 = converted.payload.actionLibraryList[1]!;
+    expect(ex304.templatePresetId).toBe(1);
+    expect(ex304.weights).toBe("3.5,3.5");
+    expect(ex304.counterweight2).toBe("11,12");
+    expect(ex304.counterweight).toBe("11,12");
+    expect(converted.changesSummary[0]).toContain("preset=gain_muscle");
+
+    // Update existing RM-preset exercise (522) directly to stamina RM preset without clearPreset
+    const switched = buildMergedUpdateWorkoutPayload(
+      existing,
+      {
+        exerciseUpdates: [
+          {
+            exerciseId: 522,
+            preset: "stamina",
+            sets: [{ reps: 15, weightKg: 0, rm: 16, mode: 1, restSeconds: 45 }],
+            clearPreset: false,
+          },
+        ],
+      },
+      makeMetaMap(),
+      { deviceType: 1, accountUnit: "kg" },
+    );
+    const ex522 = switched.payload.actionLibraryList[0]!;
+    expect(ex522.templatePresetId).toBe(3);
+    expect(ex522.weights).toBe("3.5");
+    expect(ex522.counterweight2).toBe("16");
+    expect(switched.changesSummary[0]).toContain("preset=stamina");
+
+    // Guard remains active when neither preset nor clearPreset=true is passed
+    expect(() =>
+      buildMergedUpdateWorkoutPayload(
+        existing,
+        {
+          exerciseUpdates: [
+            {
+              exerciseId: 522,
+              sets: [{ reps: 8, weightKg: 30, mode: 1, restSeconds: 90 }],
+              clearPreset: false,
+            },
+          ],
+        },
+        makeMetaMap(),
+        { deviceType: 1, accountUnit: "kg" },
+      ),
+    ).toThrow(/clearPreset: true/);
+  });
+
+  it("exposes parsed supportedPresets in getExerciseCatalog without extra subrequests", async () => {
+    const mockFetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/app/v2/login/verifyIdentity")) {
+        return new Response(JSON.stringify({ code: 0, data: { isExist: true, hasPwd: true } }));
+      }
+      if (url.endsWith("/app/v2/login/byPass")) {
+        return new Response(JSON.stringify({ code: 0, data: { token: "tok", appUserId: 1 } }));
+      }
+      if (url.includes("/app/accessories/list")) {
+        return new Response(JSON.stringify({ code: 0, data: [] }));
+      }
+      if (url.includes("/app/actionLibraryTab/list")) {
+        return new Response(JSON.stringify({ code: 0, data: [{ id: 1, name: "Chest" }] }));
+      }
+      if (url.includes("/app/actionLibraryGroup/trainingPartGroup")) {
+        return new Response(
+          JSON.stringify({
+            code: 0,
+            data: [{ actionLibraryGroupList: [{ id: 304, title: "Bench Press" }] }],
+          }),
+        );
+      }
+      if (url.includes("/app/actionLibraryGroup/list?")) {
+        return new Response(
+          JSON.stringify({
+            code: 0,
+            data: [
+              {
+                id: 304,
+                title: "Bench Press",
+                actionLibraryList: [{ id: 3040 }],
+                templatePresetList: [
+                  { id: -1, name: "Custom" },
+                  { id: 1, name: "Gain Muscle" },
+                  { templatePresetId: 5 },
+                  { id: 1, name: "Duplicate" },
+                ],
+              },
+            ],
+          }),
+        );
+      }
+      return new Response(JSON.stringify({ code: 0, data: [] }));
+    });
+
+    const client = new SpeedianceClient(
+      { SPEEDIANCE_EMAIL: "a@b.com", SPEEDIANCE_PASSWORD: "p" },
+      { fetchFn: mockFetch },
+    );
+    const { exercises } = await client.getExerciseCatalog(true);
+    expect(exercises[0]?.supportedPresets).toEqual([
+      { id: 1, key: "gain_muscle", name: "Gain Muscle (RM)", rmRange: [9, 13] },
+      { id: 5, key: "strength", name: "Strength (RM)", rmRange: [4, 9] },
+    ]);
+  });
+});

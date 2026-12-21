@@ -15,10 +15,10 @@ It exposes two endpoints:
 
 1. **`list_sessions`** (`startDate?`, `endDate?`, `limit?`) — Returns up to 30 session summaries with ID, date, title, duration, calories, total volume, and exercise count.
 2. **`get_session_details`** (`sessionId`, `namespace?`) — Returns normalized per-exercise and per-set data for one session.
-3. **`search_exercises`** (`query?`, `muscleGroup?`, `equipment?`, `limit?`, `forceRefresh?`) — Searches the exercise catalog and returns IDs, muscles, modes, cable metadata, and equipment.
+3. **`search_exercises`** (`query?`, `muscleGroup?`, `equipment?`, `limit?`, `forceRefresh?`) — Searches the exercise catalog and returns IDs, muscles, modes, RM presets, cable metadata, and equipment.
 4. **`list_workouts`** (`limit?`) — Returns your custom workout templates.
-5. **`create_workout`** (`name`, `exercises`, `dryRun?`) — Validates and creates a custom workout template. Set `dryRun` to `true` to preview the payload first.
-6. **`update_workout`** (`workoutId`, `name?`, `exerciseUpdates?`, `exercises?`, `dryRun?`) — Updates a workout template and keeps fields that you do not change.
+5. **`create_workout`** (`name`, `exercises`, `dryRun?`) — Creates a custom workout template. Use `preset` (`gain_muscle`, `stamina`, or `strength`) and `rm` for adaptive load, or `weightKg` for fixed load. Set `dryRun` to `true` to preview the payload first.
+6. **`update_workout`** (`workoutId`, `name?`, `exerciseUpdates?`, `exercises?`, `dryRun?`) — Updates a workout template and keeps unchanged fields. Pass `preset` and `rm` to set or change an adaptive RM preset.
 7. **`schedule_workout`** (`workoutId`, `date`, `unschedule?`) — Schedules or removes a workout template for a `YYYY-MM-DD` date.
 
 ---

@@ -54,6 +54,13 @@ export interface SessionSummary {
   kind: SessionNamespaceKind;
 }
 
+export interface SupportedPreset {
+  id: number;
+  key: "gain_muscle" | "stamina" | "strength" | string;
+  name: string;
+  rmRange?: [number, number];
+}
+
 export interface CatalogExercise {
   exerciseId: number;
   defaultVariantId: number | null;
@@ -70,6 +77,7 @@ export interface CatalogExercise {
   completionMethod: number | null;
   recommendedWeightKg: number | null;
   supportedModes: Array<{ code: number; name: string }> | ["vita_level"];
+  supportedPresets?: SupportedPreset[];
 }
 
 export interface ResolvedExerciseMeta {
@@ -80,6 +88,7 @@ export interface ResolvedExerciseMeta {
   isBarbell: boolean;
   dataStatType: number | null;
   completionMethod: number | null;
+  supportedPresets?: SupportedPreset[];
 }
 
 export interface CustomWorkoutSummary {
@@ -174,6 +183,37 @@ export const RESISTANCE_TRAINING_MODES: Array<{ code: number; name: string }> = 
   { code: 4, name: "Constant" },
   { code: 5, name: "Spotter" },
 ];
+
+const KNOWN_TEMPLATE_PRESETS: Record<number, Omit<SupportedPreset, "id">> = {
+  1: { key: "gain_muscle", name: "Gain Muscle (RM)", rmRange: [9, 13] },
+  3: { key: "stamina", name: "Stamina (RM)", rmRange: [15, 20] },
+  5: { key: "strength", name: "Strength (RM)", rmRange: [4, 9] },
+};
+
+function parseTemplatePresetList(raw: unknown): SupportedPreset[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<number>();
+  const presets: SupportedPreset[] = [];
+  for (const item of raw) {
+    if (!isRecord(item)) continue;
+    const rawId = toNumber(item.id ?? item.templatePresetId ?? item.presetId);
+    if (rawId === null) continue;
+    const id = Math.trunc(rawId);
+    if (id === -1 || seen.has(id)) continue;
+    seen.add(id);
+    const known = KNOWN_TEMPLATE_PRESETS[id];
+    if (known) {
+      presets.push({ id, ...known });
+    } else {
+      const label =
+        (typeof item.name === "string" && item.name.trim()) ||
+        (typeof item.templatePresetName === "string" && item.templatePresetName.trim()) ||
+        `Preset ${id}`;
+      presets.push({ id, key: `preset_${id}`, name: label });
+    }
+  }
+  return presets;
+}
 
 export class SpeedianceApiError extends Error {
   readonly code: number;
@@ -945,6 +985,10 @@ export class SpeedianceClient {
             ? row.outPosition
             : null;
         existing.supportedModes = dataStatType === 6 ? ["vita_level"] : RESISTANCE_TRAINING_MODES;
+        const supportedPresets = parseTemplatePresetList(row.templatePresetList);
+        if (supportedPresets.length > 0) {
+          existing.supportedPresets = supportedPresets;
+        }
       }
     }
 
@@ -992,6 +1036,7 @@ export class SpeedianceClient {
           isBarbell: hit.isBarbell,
           dataStatType: hit.dataStatType,
           completionMethod: hit.completionMethod,
+          ...(hit.supportedPresets ? { supportedPresets: hit.supportedPresets } : {}),
         });
       } else {
         missingIds.push(id);
@@ -1057,6 +1102,10 @@ export class SpeedianceClient {
         (typeof batchRow?.title === "string" && batchRow.title.trim()) ||
         `Exercise ${id}`;
 
+      const supportedPresets = parseTemplatePresetList(
+        detailRow?.templatePresetList ?? batchRow?.templatePresetList,
+      );
+
       resolved.set(id, {
         exerciseId: id,
         actionLibraryId: Math.trunc(actionLibraryId),
@@ -1065,6 +1114,7 @@ export class SpeedianceClient {
         isBarbell: isBarbell === 1,
         dataStatType,
         completionMethod,
+        ...(supportedPresets.length > 0 ? { supportedPresets } : {}),
       });
     }
 

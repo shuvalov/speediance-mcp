@@ -9,7 +9,7 @@ export function registerExerciseTools(server: McpServer, client: SpeedianceClien
     {
       title: "Search Speediance Exercises",
       description:
-        "Search the KV-cached Speediance exercise catalog (24h TTL) to find valid exerciseId values, primary/secondary muscles, supported training modes, unilateral/barbell flags, cable position, and required accessories needed for authoring workouts.",
+        "Search the KV-cached Speediance exercise catalog (24h TTL) to find valid exerciseId values, primary/secondary muscles, supported training modes, supported RM goal presets (gain_muscle, stamina, strength), unilateral/barbell flags, cable position, and required accessories needed for authoring workouts.",
       inputSchema: z.object({
         query: z.string().trim().optional().describe("Case-insensitive substring matching exercise name, category, or muscle."),
         muscleGroup: z.string().trim().optional().describe("Filter by primary muscle, secondary muscle, or body region (e.g. 'Chest', 'Lats', 'Quads')."),

@@ -8,8 +8,18 @@ import type {
   CustomWorkoutWritePayload,
   ResolvedExerciseMeta,
   SpeedianceClient,
+  SupportedPreset,
 } from "../speediance-client.js";
 import { errJson, isValidYmd, kgToWireWeight, okJson } from "./helpers.js";
+
+export const WORKOUT_PRESETS = {
+  gain_muscle: { id: 1, label: "Gain Muscle (RM)", minRm: 9, maxRm: 13, defaultRm: 13 },
+  stamina: { id: 3, label: "Stamina (RM)", minRm: 15, maxRm: 20, defaultRm: 17 },
+  strength: { id: 5, label: "Strength (RM)", minRm: 4, maxRm: 9, defaultRm: 7 },
+} as const;
+
+export const workoutPresetSchema = z.enum(["custom", "gain_muscle", "stamina", "strength"]);
+export type WorkoutPreset = z.infer<typeof workoutPresetSchema>;
 
 export const workoutSetInputSchema = z
   .object({
@@ -27,6 +37,13 @@ export const workoutSetInputSchema = z
       .max(200)
       .default(0)
       .describe("Per-set resistance in kilograms (0-200). Automatically converted when SPEEDIANCE_ACCOUNT_UNIT='lbs'."),
+    rm: z
+      .number()
+      .int()
+      .min(1)
+      .max(30)
+      .optional()
+      .describe("Target RM (repetition maximum) for RM-preset exercises (gain_muscle: 9-13, stamina: 15-20, strength: 4-9). Omit for fixed-weight custom exercises."),
     level: z
       .number()
       .int()
@@ -55,6 +72,9 @@ export const workoutSetInputSchema = z
 
 export const workoutExerciseInputSchema = z.object({
   exerciseId: z.number().int().positive().describe("Valid Speediance exerciseId (groupId) from search_exercises."),
+  preset: workoutPresetSchema
+    .default("custom")
+    .describe("Load mode: 'custom' for fixed weightKg, or an adaptive RM goal preset ('gain_muscle', 'stamina', 'strength') where Gym Monster scales load to your assessed 1RM."),
   sets: z.array(workoutSetInputSchema).min(1).max(20).describe("Ordered list of sets for this exercise."),
 });
 
@@ -66,6 +86,9 @@ export const exerciseUpdateInputSchema = z.object({
     .min(0)
     .optional()
     .describe("Optional 0-based exercise position used to disambiguate duplicate exerciseId entries."),
+  preset: workoutPresetSchema
+    .optional()
+    .describe("Optional load mode to apply ('custom', 'gain_muscle', 'stamina', or 'strength')."),
   sets: z.array(workoutSetInputSchema).min(1).max(20).describe("Replacement sets for this exercise."),
   clearPreset: z
     .boolean()
@@ -137,13 +160,38 @@ function encodeActionSets(
     actionLibraryId: number;
     isUnilateral: boolean;
     dataStatType: number | null;
+    supportedPresets?: SupportedPreset[];
   },
   accountUnit: AccountUnit,
+  preset: WorkoutPreset = "custom",
   templatePresetId = -1,
   counterweight2 = "",
   existingCounterweight?: string,
 ): CustomWorkoutAction {
   const isVita = meta.dataStatType === 6;
+  const isRmPreset = preset !== "custom";
+  const presetRule = isRmPreset ? WORKOUT_PRESETS[preset] : null;
+
+  if (presetRule) {
+    if (isVita) {
+      throw new Error(
+        `Exercise ID ${meta.groupId} is a Vita exercise (dataStatType=6) and uses level instead of RM presets.`,
+      );
+    }
+    if (
+      meta.supportedPresets &&
+      meta.supportedPresets.length > 0 &&
+      !meta.supportedPresets.some((p) => p.id === presetRule.id)
+    ) {
+      const supportedList = meta.supportedPresets
+        .map((p) => `${p.key} (id=${p.id})`)
+        .join(", ");
+      throw new Error(
+        `Exercise ID ${meta.groupId} does not support preset '${preset}' (id=${presetRule.id}). Supported presets: ${supportedList}.`,
+      );
+    }
+  }
+
   const reps: string[] = [];
   const breaks: string[] = [];
   const modes: string[] = [];
@@ -153,6 +201,7 @@ function encodeActionSets(
   const completionMethod: string[] = [];
   const countType: string[] = [];
   const weights: string[] = [];
+  const counterList: string[] = [];
   let setCapacity = 0;
 
   for (let i = 0; i < sets.length; i++) {
@@ -168,15 +217,60 @@ function encodeActionSets(
     completionMethod.push("1");
     countType.push("1");
 
-    if (isVita) {
-      levels.push(String(s.level ?? 1));
-      weights.push("0");
-    } else {
+    if (presetRule) {
+      if (s.weightKg > 0) {
+        throw new Error(
+          "Do not set weightKg when using an RM preset; use rm instead.",
+        );
+      }
+      const rmVal = s.rm ?? presetRule.defaultRm;
+      if (rmVal < presetRule.minRm || rmVal > presetRule.maxRm) {
+        throw new Error(
+          `Target rm=${rmVal} is out of range for preset '${preset}' (${presetRule.label}). Valid range: ${presetRule.minRm}-${presetRule.maxRm} RM.`,
+        );
+      }
       levels.push("0");
-      const wireWeight = kgToWireWeight(s.weightKg, accountUnit);
-      weights.push(wireWeight.toFixed(1));
-      setCapacity += isTimed ? (s.durationSeconds! / 3) * wireWeight : s.reps! * wireWeight;
+      weights.push("3.5");
+      counterList.push(String(rmVal));
+      setCapacity += (isTimed ? s.durationSeconds! / 3 : s.reps!) * rmVal * 2.2;
+    } else {
+      if (s.rm !== undefined) {
+        throw new Error(
+          "rm can only be set when preset is 'gain_muscle', 'stamina', or 'strength'.",
+        );
+      }
+      if (isVita) {
+        levels.push(String(s.level ?? 1));
+        weights.push("0");
+      } else {
+        levels.push("0");
+        const wireWeight = kgToWireWeight(s.weightKg, accountUnit);
+        weights.push(wireWeight.toFixed(1));
+        setCapacity += isTimed ? (s.durationSeconds! / 3) * wireWeight : s.reps! * wireWeight;
+      }
     }
+  }
+
+  if (presetRule) {
+    const counterCsv = counterList.join(",");
+    return {
+      groupId: meta.groupId,
+      actionLibraryId: meta.actionLibraryId,
+      templatePresetId: presetRule.id,
+      setsAndReps: reps.join(","),
+      breakTime: breaks.join(","),
+      breakTime2: breaks.join(","),
+      sportMode: modes.join(","),
+      leftRight: lr.join(","),
+      selectCompletionMethod: selectCompletion.join(","),
+      completionMethod: completionMethod.join(","),
+      countType: countType.join(","),
+      weights: weights.join(","),
+      counterweight2: counterCsv,
+      counterweight: counterCsv,
+      level: levels.join(","),
+      capacity: setCapacity,
+    };
   }
 
   const action: CustomWorkoutAction = {
@@ -293,8 +387,10 @@ export function buildCreateWorkoutPayload(
         actionLibraryId: meta.actionLibraryId,
         isUnilateral: meta.isUnilateral,
         dataStatType: meta.dataStatType,
+        ...(meta.supportedPresets ? { supportedPresets: meta.supportedPresets } : {}),
       },
       options.accountUnit,
+      ex.preset,
     );
     totalCapacity += action.capacity;
     actions.push(action);
@@ -403,9 +499,12 @@ export function buildMergedUpdateWorkoutPayload(
     const rawExisting = sortedRaw[targetIndex]!;
     const current = actions[targetIndex]!;
 
-    if (current.templatePresetId !== -1 && !patch.clearPreset) {
+    const isSwitchingToRmPreset = patch.preset !== undefined && patch.preset !== "custom";
+    const isSwitchingToCustom = patch.preset === "custom" || patch.clearPreset;
+
+    if (current.templatePresetId !== -1 && !isSwitchingToRmPreset && !isSwitchingToCustom) {
       throw new Error(
-        `Exercise ID ${patch.exerciseId} at index ${targetIndex} uses an RM preset (templatePresetId=${current.templatePresetId}). Pass clearPreset: true to intentionally replace it with custom weights.`,
+        `Exercise ID ${patch.exerciseId} at index ${targetIndex} uses an RM preset (templatePresetId=${current.templatePresetId}). Pass preset ('gain_muscle', 'stamina', or 'strength') to update it as an RM preset, or clearPreset: true to replace it with custom weights.`,
       );
     }
 
@@ -418,6 +517,7 @@ export function buildMergedUpdateWorkoutPayload(
       resolvedMeta?.dataStatType ??
       (rawExisting.dataStatType !== undefined ? toNumberOr(rawExisting.dataStatType, 0) : null);
 
+    const targetPreset: WorkoutPreset = isSwitchingToRmPreset ? patch.preset! : "custom";
     const oldCapacity = current.capacity;
     const updatedAction = encodeActionSets(
       patch.sets,
@@ -426,17 +526,24 @@ export function buildMergedUpdateWorkoutPayload(
         actionLibraryId: current.actionLibraryId || resolvedMeta?.actionLibraryId || 0,
         isUnilateral,
         dataStatType,
+        ...(resolvedMeta?.supportedPresets ? { supportedPresets: resolvedMeta.supportedPresets } : {}),
       },
       options.accountUnit,
-      patch.clearPreset ? -1 : current.templatePresetId,
-      patch.clearPreset ? "" : current.counterweight2,
-      patch.clearPreset ? ("counterweight" in current ? "" : undefined) : current.counterweight,
+      targetPreset,
+      isSwitchingToCustom ? -1 : current.templatePresetId,
+      isSwitchingToCustom ? "" : current.counterweight2,
+      isSwitchingToCustom ? ("counterweight" in current ? "" : undefined) : current.counterweight,
     );
 
     actions[targetIndex] = updatedAction;
     totalCapacity += updatedAction.capacity - oldCapacity;
+    const presetNote = isSwitchingToRmPreset
+      ? ` (preset=${targetPreset})`
+      : isSwitchingToCustom && current.templatePresetId !== -1
+        ? " (preset cleared)"
+        : "";
     changesSummary.push(
-      `Updated exercise ${patch.exerciseId} (index ${targetIndex}): ${patch.sets.length} sets${patch.clearPreset ? " (preset cleared)" : ""}`,
+      `Updated exercise ${patch.exerciseId} (index ${targetIndex}): ${patch.sets.length} sets${presetNote}`,
     );
   }
 
@@ -486,7 +593,7 @@ export function registerWorkoutTools(server: McpServer, client: SpeedianceClient
     {
       title: "Create Custom Workout",
       description:
-        "Create a new custom workout template on Speediance with strictly validated exercises, sets, reps/durationSeconds, weightKg, training mode, and restSeconds. Supports dryRun=true to preview the exact normalized payload before writing.",
+        "Create a new custom workout template on Speediance with strictly validated exercises, sets, reps/durationSeconds, fixed weightKg (preset='custom') or adaptive RM goal preset ('gain_muscle': 9-13 RM, 'stamina': 15-20 RM, 'strength': 4-9 RM) with per-set rm target, training mode, and restSeconds. Supports dryRun=true to preview the exact normalized payload before writing.",
       inputSchema: createWorkoutInputSchema,
     },
     async ({ name, exercises, dryRun }) => {
@@ -528,7 +635,7 @@ export function registerWorkoutTools(server: McpServer, client: SpeedianceClient
     {
       title: "Update Custom Workout (Guarded Fetch-Merge-Write)",
       description:
-        "Safely update an existing Speediance custom workout template by fetching it first, preserving untouched exercises and preset/metadata fields, merging validated changes, and writing back. Guards RM-preset exercises against accidental overwrite unless clearPreset=true. Supports dryRun=true.",
+        "Safely update an existing Speediance custom workout template by fetching it first, preserving untouched exercises and preset/metadata fields, merging validated changes, and writing back. Supports switching or updating adaptive RM goal presets ('gain_muscle', 'stamina', 'strength') with per-set rm targets, and guards RM-preset exercises against accidental overwrite with custom weights unless clearPreset=true or preset='custom'. Supports dryRun=true.",
       inputSchema: updateWorkoutInputSchema,
     },
     async ({ workoutId, name, exerciseUpdates, exercises, dryRun }) => {
