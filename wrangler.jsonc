@@ -11,7 +11,7 @@
   "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
   // IDs are intentionally omitted so Wrangler v4 automatically provisions missing KV namespaces
   // on first deploy and inherits existing Dashboard/provisioned bindings on subsequent deploys.
-  // Works for both direct GitHub imports (Workers Builds) and the "Deploy to Cloudflare" wizard.
+  // Works for direct GitHub imports (Workers Builds) and local wrangler deploy.
   "kv_namespaces": [
     {
       // Caches Speediance auth tokens (23h), the exercise catalog (24h), and normalized session details (7d).

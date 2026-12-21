@@ -1,7 +1,5 @@
 # Speediance Gym Monster 2 MCP Server
 
-[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/shuvalov/speediance-mcp)
-
 ## What This Server Does
 
 This server connects AI clients to your Speediance Gym Monster 2 or Gym Monster 1 account through the Model Context Protocol (MCP). It runs on the Cloudflare Workers Free Tier and uses Workers KV for cache and OAuth storage.
@@ -25,23 +23,6 @@ It exposes two endpoints:
 
 ## How to Deploy
 
-### Option 1: Deploy with the Cloudflare Wizard
-
-1. Open the [Deploy to Cloudflare wizard](https://deploy.workers.cloudflare.com/?url=https://github.com/shuvalov/speediance-mcp).
-2. Select a name and visibility (Public or Private) for your new GitHub repository.
-3. If you deploy to the `shuvalov` account, select a different repository name such as `speediance-mcp-live`.
-4. Enter these three encrypted secrets:
-   - `SPEEDIANCE_EMAIL`: Your Speediance account email address.
-   - `SPEEDIANCE_PASSWORD`: Your standalone Speediance password.
-   - `MCP_AUTH_TOKEN`: Your password for OAuth login and static Bearer access. Generate it with `openssl rand -hex 32`.
-5. If you use Google or Apple SSO, set a password in the Speediance app under **Profile → Settings**.
-6. Change any optional variables if needed.
-7. Select **Deploy**.
-
-Cloudflare creates the `SPEEDIANCE_KV` and `OAUTH_KV` namespaces automatically. Cloudflare deploys the Worker with Workers Builds.
-
-### Option 2: Import in the Cloudflare Dashboard
-
 1. Open the [Cloudflare Dashboard](https://dash.cloudflare.com).
 2. Go to **Workers & Pages → Create application → Import a repository**.
 3. Select the `speediance-mcp` repository.
@@ -49,7 +30,10 @@ Cloudflare creates the `SPEEDIANCE_KV` and `OAUTH_KV` namespaces automatically. 
 5. Keep the default deploy command (`wrangler deploy`).
 6. Start the first deploy.
 7. Open **Workers & Pages → `speediance-mcp` → Settings → Variables and Secrets**.
-8. Add `SPEEDIANCE_EMAIL`, `SPEEDIANCE_PASSWORD`, and `MCP_AUTH_TOKEN` as encrypted secrets.
+8. Add these three encrypted secrets:
+   - `SPEEDIANCE_EMAIL`: Your Speediance account email address.
+   - `SPEEDIANCE_PASSWORD`: Your standalone Speediance password.
+   - `MCP_AUTH_TOKEN`: Your password for OAuth login and static Bearer access. Generate it with `openssl rand -hex 32`.
 9. If you use Google or Apple SSO, set a password in the Speediance app under **Profile → Settings**.
 
 `wrangler.jsonc` does not contain hardcoded KV namespace IDs. Wrangler creates `SPEEDIANCE_KV` and `OAUTH_KV` on the first deploy and keeps those bindings on later deploys. If you bind `SPEEDIANCE_KV` or `OAUTH_KV` manually under **Settings → Bindings**, Wrangler keeps your bindings.

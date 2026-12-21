@@ -1,6 +1,5 @@
 # Copy to .dev.vars for local development with `npm run dev`.
 # NEVER commit .dev.vars — it is excluded in .gitignore.
-# The "Deploy to Cloudflare" wizard reads this file to prompt for encrypted Secrets.
 
 # Speediance account email address
 SPEEDIANCE_EMAIL=

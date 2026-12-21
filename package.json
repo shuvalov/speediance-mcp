@@ -4,45 +4,6 @@
   "description": "Personal Speediance Gym Monster 2 MCP Server on Cloudflare Workers",
   "private": true,
   "type": "module",
-  "cloudflare": {
-    "label": "Speediance Gym Monster 2 MCP Server",
-    "products": [
-      "Workers",
-      "KV"
-    ],
-    "bindings": {
-      "SPEEDIANCE_KV": {
-        "description": "Workers KV namespace auto-provisioned by the wizard to cache Speediance auth tokens (23h), the exercise catalog (24h), and normalized session details (7d)."
-      },
-      "OAUTH_KV": {
-        "description": "Workers KV namespace auto-provisioned by the wizard to store OAuth 2.1 clients, grants and hashed tokens (needed by Gemini and other OAuth-only MCP clients)."
-      },
-      "SPEEDIANCE_EMAIL": {
-        "description": "Your Speediance account email address."
-      },
-      "SPEEDIANCE_PASSWORD": {
-        "description": "Your standalone Speediance password. Google/Apple SSO users must first set a password in the Speediance mobile app (**Profile → Settings**)."
-      },
-      "MCP_AUTH_TOKEN": {
-        "description": "Owner password you type on the OAuth consent page (Gemini, Claude, etc.), also accepted as a static `Authorization: Bearer` token. Generate with `openssl rand -hex 32`."
-      },
-      "SPEEDIANCE_VERSION_CODE": {
-        "description": "App version code sent in `Versioncode` header (`40400` = v4.4.0, required for Vita exercises). Bump if Speediance returns error code `98`."
-      },
-      "SPEEDIANCE_REGION": {
-        "description": "API region: `Global` (`https://api2.speediance.com/api`) or `EU` (`https://euapi.speediance.com/api`)."
-      },
-      "SPEEDIANCE_DEVICE_TYPE": {
-        "description": "`1` = Gym Monster (GM1 & GM2 share `deviceType = 1` upstream), `2` = Gym Pal, `3` = Velonix."
-      },
-      "SPEEDIANCE_ACCOUNT_UNIT": {
-        "description": "Your Speediance account's native weight unit: `kg` (metric, `unit=0`) or `lbs` (imperial, `unit=1`)."
-      },
-      "SPEEDIANCE_TIMEZONE": {
-        "description": "Timezone sent in the `Timezone` header (use `GMT±hh:mm` or an IANA name like `Europe/Berlin`). Determines \"today\" for scheduling."
-      }
-    }
-  },
   "scripts": {
     "typecheck": "tsc --noEmit",
     "build": "tsc --noEmit",
